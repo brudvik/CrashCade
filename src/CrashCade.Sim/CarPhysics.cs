@@ -1,0 +1,166 @@
+using System.Numerics;
+
+namespace CrashCade.Sim;
+
+/// <summary>
+/// Arcade car model. Deliberately not a rigid-body simulation: the car keeps a world-space velocity,
+/// the heading turns on its own, and lateral grip bleeds off sideways velocity. Low grip = drift.
+/// </summary>
+public static class CarPhysics
+{
+    public static void Step(ref CarState s, in CarInput input, CarParams p, float dt)
+    {
+        float steer = Math.Clamp(input.Steer, -1f, 1f);
+        float throttle = Math.Clamp(input.Throttle, 0f, 1f);
+        float brake = Math.Clamp(input.Brake, 0f, 1f);
+
+        Vector2 forward = s.Forward;
+        Vector2 right = s.Right;
+        float vF = Vector2.Dot(s.Velocity, forward);
+        float vR = Vector2.Dot(s.Velocity, right);
+
+        UpdateDrift(ref s, p, steer, brake, input.Drift, vF, dt);
+
+        // Longitudinal speed.
+        float maxSpeed = p.MaxSpeed + (s.BoostTime > 0f ? p.BoostExtraSpeed : 0f);
+        if (s.Drifting)
+        {
+            vF += throttle * p.Acceleration * dt;
+            vF -= p.DriftDeceleration * dt;
+        }
+        else if (vF >= 0f)
+        {
+            if (throttle > 0f && vF < maxSpeed)
+            {
+                vF += throttle * p.Acceleration * AccelerationCurve(vF / maxSpeed) * dt;
+            }
+
+            if (brake > 0f)
+            {
+                if (vF > 0.5f) vF = MathF.Max(0f, vF - brake * p.BrakeDeceleration * dt);
+                else if (throttle <= 0f) vF -= brake * p.ReverseAcceleration * dt;
+            }
+        }
+        else
+        {
+            if (brake > 0f && vF > -p.MaxReverseSpeed) vF = MathF.Max(-p.MaxReverseSpeed, vF - brake * p.ReverseAcceleration * dt);
+            if (throttle > 0f) vF = MathF.Min(0f, vF + throttle * p.BrakeDeceleration * dt);
+        }
+
+        if (s.BoostTime > 0f)
+        {
+            vF += p.BoostAcceleration * dt;
+            s.BoostTime = MathF.Max(0f, s.BoostTime - dt);
+        }
+        else if (throttle <= 0f && brake <= 0f)
+        {
+            vF -= vF * MathF.Min(1f, p.RollingDrag * dt);
+        }
+
+        if (vF > maxSpeed) vF -= (vF - maxSpeed) * MathF.Min(1f, p.OverspeedDamping * dt);
+
+        // Steering: none when standing still, full from FullTurnSpeed, a little less at top speed.
+        float speed = MathF.Abs(vF);
+        float lowSpeedFactor = Math.Clamp(speed / p.FullTurnSpeed, 0f, 1f);
+        float highSpeedFactor = 1f - p.HighSpeedTurnFalloff * Math.Clamp(speed / p.MaxSpeed, 0f, 1f);
+        float effectiveSteer = s.Drifting
+            ? s.DriftDirection * p.DriftSteerBias + steer * (1f - p.DriftSteerBias)
+            : steer;
+        float turnMultiplier = s.Drifting ? p.DriftTurnMultiplier : 1f;
+
+        s.YawRate = effectiveSteer * p.TurnRate * lowSpeedFactor * highSpeedFactor * turnMultiplier * MathF.Sign(vF);
+        s.Heading = WrapAngle(s.Heading + s.YawRate * dt);
+
+        // Grip: bleed off sideways velocity. Recomposed on the old axes, so the slide emerges next tick.
+        vR *= MathF.Exp(-(s.Drifting ? p.DriftGrip : p.Grip) * dt);
+        s.Velocity = forward * vF + right * vR;
+        s.Position += s.Velocity * dt;
+    }
+
+    /// <summary>Puts the car back on the centreline, facing the racing direction, standing still.</summary>
+    public static void ResetToTrack(ref CarState s, Track track, ref int trackHint)
+    {
+        TrackQuery q = track.Query(s.Position);
+        trackHint = q.Segment;
+        s.Position = q.ClosestPoint;
+        s.Heading = MathF.Atan2(q.Tangent.Y, q.Tangent.X);
+        s.Velocity = Vector2.Zero;
+        s.YawRate = 0f;
+        s.Drifting = false;
+        s.DriftDirection = 0;
+        s.DriftTime = 0f;
+        s.BoostTime = 0f;
+        s.TrackDistance = q.Distance;
+    }
+
+    public static float WrapAngle(float angle)
+    {
+        angle %= MathF.Tau;
+        if (angle > MathF.PI) angle -= MathF.Tau;
+        else if (angle < -MathF.PI) angle += MathF.Tau;
+        return angle;
+    }
+
+    /// <summary>Strong pull from standstill, softer near top speed.</summary>
+    private static float AccelerationCurve(float speedRatio) => 1f - 0.55f * Math.Clamp(speedRatio, 0f, 1f);
+
+    /// <summary>
+    /// Drift starts when drift (or brake) is held while steering at speed, and lasts while it is held.
+    /// Releasing it pays out a boost based on how long the drift lasted.
+    /// </summary>
+    private static void UpdateDrift(ref CarState s, CarParams p, float steer, float brake, bool driftButton, float vF, float dt)
+    {
+        bool held = driftButton || brake > 0.5f;
+
+        if (!s.Drifting)
+        {
+            if (held && MathF.Abs(steer) > 0.35f && vF > p.DriftMinSpeed)
+            {
+                s.Drifting = true;
+                s.DriftDirection = MathF.Sign(steer);
+                s.DriftTime = 0f;
+                s.Events |= CarEvents.DriftStarted;
+            }
+
+            return;
+        }
+
+        if (!held)
+        {
+            EndDrift(ref s, p, awardBoost: true);
+        }
+        else if (vF < p.DriftMinSpeed * 0.6f)
+        {
+            EndDrift(ref s, p, awardBoost: false);
+        }
+        else
+        {
+            s.DriftTime += dt;
+        }
+    }
+
+    private static void EndDrift(ref CarState s, CarParams p, bool awardBoost)
+    {
+        if (awardBoost)
+        {
+            int tier = s.DriftTier(p);
+            float duration = tier switch
+            {
+                2 => p.BoostDurationTier2,
+                1 => p.BoostDurationTier1,
+                _ => 0f,
+            };
+
+            if (duration > 0f)
+            {
+                s.BoostTime = MathF.Max(s.BoostTime, duration);
+                s.LastBoostTier = tier;
+                s.Events |= CarEvents.BoostStarted;
+            }
+        }
+
+        s.Drifting = false;
+        s.DriftDirection = 0;
+        s.DriftTime = 0f;
+    }
+}

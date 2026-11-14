@@ -1,0 +1,12 @@
+# Godot
+.godot/
+/game/export/
+*.import.tmp
+
+# .NET
+bin/
+obj/
+*.user
+.vs/
+.idea/
+TestResults/

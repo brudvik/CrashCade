@@ -1,0 +1,125 @@
+# Spillkonsept: Arkadebasert Top-Down Multiplayer Racing
+
+## Overordnet visjon
+
+Utvikle et fartsfylt, humoristisk og konkurransepreget flerspillerspill med små kjøretøy, sett ovenfra i et 2.5D-perspektiv.
+
+Spillet skal kombinere presis arkadekjøring, kreativ banedesign, strategisk bruk av power-ups og uforutsigbare situasjoner som skaper latter, rivalisering og intens konkurranse mellom spillerne.
+
+**Kjernefilosofi: Enkelt å lære på 30 sekunder, morsomt fra første løp, men med nok dybde til at dyktige spillere kan mestre mekanikkene.**
+
+Spillet skal ha sin egen visuelle identitet, originale kjøretøy, baner, power-ups og spillmekanikker. Målet er ikke å gjenskape eksisterende spill, men å utvikle en selvstendig arkaderacer innenfor en etablert spillsjanger.
+
+## 1. Perspektiv og visuell stil
+
+- Top-down eller lett vinklet 2.5D-kamera.
+- Fargerik, stilisert og lett humoristisk grafikk.
+- Små kjøretøy med tydelige silhuetter og særpreg.
+- Oversiktlige baner med interessante hindringer og snarveier.
+- Tydelige visuelle effekter ved kollisjoner, drifting, boosts og bruk av power-ups.
+- Baner kan foregå i overdimensjonerte hverdagsmiljøer, fantasifulle landskap eller andre kreative settinger.
+- Visuell tydelighet skal prioriteres fremfor grafisk realisme.
+
+## 2. Kjørefølelse
+
+Kjøringen skal være umiddelbar, responsiv og tilfredsstillende.
+
+- Enkel styring med akselerasjon, brems, svinging og power-up.
+- Arkadefysikk med kontrollert drifting.
+- Mulighet for å bygge opp en kort fartsboost gjennom dyktig drifting.
+- Kollisjoner som skaper morsomme situasjoner uten å ødelegge spillopplevelsen.
+- Kjøretøyene skal føles forskjellige, men være balanserte.
+- Spilleren skal raskt komme tilbake i konkurransen etter feil.
+
+**Viktig:** Kjørefølelsen er viktigere enn antall funksjoner.
+
+## 3. Multiplayer
+
+Spillet utvikles først og fremst for multiplayer.
+
+- Målsetning om 2–12 spillere i første fullverdige versjon, med mulighet for å utvide.
+- Online multiplayer med private rom og offentlig matchmaking.
+- Mulighet for å invitere venner gjennom en enkel romkode.
+- Korte løp på omtrent 2–4 minutter.
+- Minimal ventetid mellom løpene.
+- Enkle muligheter for omkamp og nye baner.
+- Spillere som faller langt bak, skal fortsatt ha muligheten til å oppleve morsomme og relevante situasjoner.
+
+## 4. Power-ups og interaksjon
+
+Power-ups skal skape variasjon, humor og taktiske muligheter.
+
+Eksempler på mekaniske kategorier:
+
+- **Angrep:** Prosjektiler og andre effekter som midlertidig forstyrrer motstandere.
+- **Forsvar:** Skjold eller korte perioder med beskyttelse.
+- **Mobilitet:** Midlertidig ekstra fart, hopp eller spesielle bevegelser.
+- **Banekontroll:** Plassering av hindringer eller endring av underlaget.
+- **Kaos:** Overraskende effekter som påvirker flere spillere samtidig.
+
+Power-ups skal ha egne originale navn, utseender, animasjoner og effekter.
+
+Balansen skal oppmuntre til konkurranse uten at tilfeldigheter fullstendig overstyrer spillerferdigheter.
+
+## 5. Baner
+
+Banene skal være korte, varierte og fulle av personlighet.
+
+- Flere mulige rutevalg.
+- Snarveier som krever presisjon eller innebærer risiko.
+- Dynamiske hindringer.
+- Variert veigrep og underlag.
+- Interaktive objekter i omgivelsene.
+- Banedesign som gir spennende situasjoner både for nybegynnere og erfarne spillere.
+
+## 6. Spillmoduser
+
+Spillet skal kunne støtte flere moduser:
+
+**Classic Race:** Førstemann over målstreken etter et bestemt antall runder.
+
+**Elimination:** Spillere som faller for langt bak, elimineres gradvis, frem til én vinner står igjen.
+
+**Arena Chaos:** En avgrenset arena hvor spillerne konkurrerer om poeng gjennom kjøring, overlevelse og bruk av power-ups.
+
+**Team Race:** Lag konkurrerer mot hverandre, med mekanikker som oppmuntrer til samarbeid.
+
+Første MVP skal fokusere på Classic Race.
+
+## 7. Spillopplevelse og tilgjengelighet
+
+Spillet skal være sosialt, raskt og intuitivt.
+
+- Maksimalt 30–60 sekunder fra oppstart til første løp.
+- Svært få nødvendige knapper.
+- Tydelig tilbakemelding på alle handlinger.
+- Korte og underholdende seiers- og tapssekvenser.
+- Ingen kompliserte progresjonssystemer som hindrer nye spillere i å konkurrere.
+- Konkurranse skal skape engasjement og humor, ikke frustrasjon.
+
+## 8. Designprinsipper
+
+1. **Fun before realism:** Spillglede prioriteres fremfor realistisk kjørefysikk.
+2. **Low skill floor, high skill ceiling:** Alle kan delta, men ferdigheter belønnes.
+3. **Short sessions:** Hvert løp skal gi en komplett opplevelse på få minutter.
+4. **Controlled chaos:** Tilfeldighet skaper overraskelser, mens ferdigheter fortsatt avgjør mye.
+5. **Multiplayer first:** Spillmekanikkene designes med flere samtidige spillere som utgangspunkt.
+6. **Instant readability:** Spillerne skal umiddelbart forstå hva som skjer på skjermen.
+7. **Original identity:** Spillet skal ha sitt eget særpreg, ikke etterligne eksisterende spill.
+
+## 9. Første MVP
+
+Før større utviklingsarbeid skal det lages en spillbar prototype med:
+
+- Én bane.
+- Ett kjøretøy med arkadefysikk.
+- Akselerasjon, bremsing og drifting.
+- Kollisjoner mot bane og andre kjøretøy.
+- 2–4 samtidige spillere.
+- Runder, målgang og resultatliste.
+- To originale power-ups.
+- Enkel lobby og mulighet for omkamp.
+
+**MVP-ens viktigste suksesskriterium:** Er det morsomt for fire personer å kjøre mot hverandre i ti minutter, selv med bare én bane og ett kjøretøy?
+
+Ikke utvid prosjektet før dette er demonstrert.
