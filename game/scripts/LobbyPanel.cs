@@ -1,0 +1,104 @@
+using CrashCade.Net;
+using Godot;
+
+namespace CrashCade.Game;
+
+public partial class LobbyPanel : CanvasLayer
+{
+    private Label _title = null!;
+    private RichTextLabel _players = null!;
+    private Label _info = null!;
+    private Button _ready = null!;
+    private CheckBox _bots = null!;
+    private Control _roomRow = null!;
+    private Label _roomCode = null!;
+    private Button _invite = null!;
+
+    public event Action? ReadyToggled;
+    public event Action<bool>? FillBotsToggled;
+    public event Action? LeaveRequested;
+    public event Action? CopyCodeRequested;
+    public event Action? InviteRequested;
+
+    public void Setup()
+    {
+        var panel = new PanelContainer
+        {
+            AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 0.5f, AnchorBottom = 0.5f,
+            OffsetLeft = -260, OffsetRight = 260, OffsetTop = -280, OffsetBottom = 280,
+        };
+        AddChild(panel);
+
+        var margin = new MarginContainer();
+        foreach (string side in new[] { "left", "right", "top", "bottom" }) margin.AddThemeConstantOverride($"margin_{side}", 20);
+        panel.AddChild(margin);
+
+        var layout = new VBoxContainer();
+        layout.AddThemeConstantOverride("separation", 12);
+        margin.AddChild(layout);
+
+        _title = new Label { HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = new LabelSettings { FontSize = 34 } };
+        layout.AddChild(_title);
+
+        var room = new HBoxContainer();
+        _roomRow = room;
+        _roomCode = new Label { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, LabelSettings = new LabelSettings { FontSize = 26, FontColor = new Color(1f, 0.8f, 0.3f) } };
+        room.AddChild(_roomCode);
+        var copy = new Button { Text = "Kopier", FocusMode = Control.FocusModeEnum.None };
+        copy.Pressed += () => CopyCodeRequested?.Invoke();
+        room.AddChild(copy);
+        _invite = new Button { Text = "Inviter venner", FocusMode = Control.FocusModeEnum.None };
+        _invite.Pressed += () => InviteRequested?.Invoke();
+        room.AddChild(_invite);
+        layout.AddChild(room);
+
+        _players = new RichTextLabel { BbcodeEnabled = true, FitContent = true, ScrollActive = false, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        _players.AddThemeFontSizeOverride("normal_font_size", 22);
+        layout.AddChild(_players);
+
+        _bots = new CheckBox { Text = "Fyll opp med bots til 4 biler", FocusMode = Control.FocusModeEnum.None };
+        _bots.Toggled += pressed => FillBotsToggled?.Invoke(pressed);
+        layout.AddChild(_bots);
+
+        _ready = new Button { CustomMinimumSize = new Vector2(0, 44), FocusMode = Control.FocusModeEnum.None };
+        _ready.Pressed += () => ReadyToggled?.Invoke();
+        layout.AddChild(_ready);
+
+        var leave = new Button { Text = "Forlat (Esc)", FocusMode = Control.FocusModeEnum.None };
+        leave.Pressed += () => LeaveRequested?.Invoke();
+        layout.AddChild(leave);
+
+        _info = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart, LabelSettings = new LabelSettings { FontSize = 15, FontColor = new Color(0.8f, 0.85f, 0.95f) } };
+        layout.AddChild(_info);
+    }
+
+    public void UpdateFrom(RaceClient client, string hostInfo, string? roomCode, bool canInvite)
+    {
+        _roomRow.Visible = roomCode != null;
+        _roomCode.Text = $"Romkode: {roomCode}";
+        _invite.Visible = canInvite;
+
+        bool connected = client.Status == ClientStatus.Connected && client.PlayerId != 0;
+        _title.Text = connected ? "Lobby" : "Kobler til …";
+
+        _players.Text = string.Join("\n", client.Players.Select(p =>
+        {
+            string color = Palette.Car(p.Color).ToHtml(false);
+            string state = p.Ready ? "[color=#7CFC7C]klar[/color]" : "[color=#999999]venter[/color]";
+            string you = p.Id == client.PlayerId ? "  (deg)" : "";
+            string leader = p.Id == client.LeaderId ? "  ★" : "";
+            return $"[color=#{color}]●[/color]  {p.Name}{you}{leader}   {state}";
+        }));
+
+        _ready.Disabled = !connected;
+        _ready.Text = client.LocalReady ? "Ikke klar likevel" : "Klar! (Enter)";
+
+        _bots.SetPressedNoSignal(client.FillWithBots);
+        _bots.Disabled = !client.IsLeader;
+
+        string waiting = client.RaceInProgress
+            ? "Et løp pågår. Du blir med i neste."
+            : "Løpet starter når alle er klare.";
+        _info.Text = hostInfo.Length > 0 ? $"{waiting}\n\n{hostInfo}" : waiting;
+    }
+}

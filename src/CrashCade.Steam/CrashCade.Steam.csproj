@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>CrashCade.Steam</RootNamespace>
+  </PropertyGroup>
+
+  <!-- Steamworks.NET (MIT) and Valve's steam_api64.dll (redistributable), from the Steamworks.NET standalone release. -->
+  <ItemGroup>
+    <Reference Include="Steamworks.NET">
+      <HintPath>..\..\third_party\steamworks\Windows-x64\Steamworks.NET.dll</HintPath>
+    </Reference>
+    <None Include="..\..\third_party\steamworks\Windows-x64\steam_api64.dll" Link="steam_api64.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CrashCade.Net\CrashCade.Net.csproj" />
+  </ItemGroup>
+
+</Project>

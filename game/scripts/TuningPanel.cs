@@ -84,6 +84,8 @@ public partial class TuningPanel : CanvasLayer
 
     public bool IsOpen => _panel.Visible;
 
+    public void SetNote(string text) => _status.Text = text;
+
     public void Toggle()
     {
         _panel.Visible = !_panel.Visible;

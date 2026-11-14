@@ -1,0 +1,401 @@
+using CrashCade.Sim;
+
+namespace CrashCade.Net;
+
+public enum ClientStatus
+{
+    Connecting,
+    Connected,
+    Disconnected,
+}
+
+public sealed record LobbyPlayer(byte Id, string Name, byte Color, bool Ready);
+
+/// <summary>
+/// A player connected to a host. Simulates its own car locally (so driving always feels instant), sends
+/// its state to the host, and shows everyone else slightly in the past, interpolated between snapshots.
+/// </summary>
+public sealed class RaceClient : IRaceSession
+{
+    /// <summary>How far behind the newest snapshot other cars are drawn: 6 ticks = 100 ms.</summary>
+    public const float InterpolationDelayTicks = 6f;
+
+    private readonly IClientTransport _transport;
+    private readonly string _name;
+    private readonly ByteWriter _writer = new();
+    private readonly NetRaceView _view = new();
+    private readonly Dictionary<int, SnapshotBuffer> _buffers = [];
+
+    private World? _world;
+    private RaceCar? _local;
+    private byte[] _carColors = [];
+    private int _raceId;
+    private uint _sendSequence;
+    private long _clientTicks;
+
+    private uint _newestServerTick;
+    private bool _haveServerTick;
+    private float _renderTick;
+
+    public RaceClient(IClientTransport transport, string name)
+    {
+        _transport = transport;
+        _name = name;
+        _transport.Connected += OnConnected;
+        _transport.Disconnected += reason =>
+        {
+            Status = ClientStatus.Disconnected;
+            DisconnectReason ??= reason;
+        };
+        _transport.Received += OnReceived;
+    }
+
+    public ClientStatus Status { get; private set; } = ClientStatus.Connecting;
+    public string? DisconnectReason { get; private set; }
+    public byte PlayerId { get; private set; }
+    public byte LeaderId { get; private set; }
+    public bool IsLeader => PlayerId != 0 && PlayerId == LeaderId;
+    public bool FillWithBots { get; private set; }
+    public bool RaceInProgress { get; private set; }
+    public IReadOnlyList<LobbyPlayer> Players { get; private set; } = [];
+    public bool LocalReady => Players.FirstOrDefault(p => p.Id == PlayerId)?.Ready ?? false;
+
+    // IRaceSession
+    public Track? Track => _world?.Track;
+    public IRaceView? View => _world != null ? _view : null;
+    public IReadOnlyList<RaceCar> Cars => _world?.Cars ?? (IReadOnlyList<RaceCar>)[];
+    public RaceCar? LocalCar => _local;
+    public CarParams? LocalParams => _local?.Params;
+    public int RaceGeneration => _raceId;
+
+    public string RematchHint
+    {
+        get
+        {
+            int ready = Players.Count(p => p.Ready);
+            return LocalReady
+                ? $"Du er klar. Venter på de andre ({ready}/{Players.Count})"
+                : $"Enter / Start: klar for omkamp ({ready}/{Players.Count} klare)";
+        }
+    }
+
+    public int ColorIndexOf(RaceCar car) => car.Id < _carColors.Length ? _carColors[car.Id] : car.Id;
+
+    public void SetReady(bool ready) => SendReliable(_writer.Begin(MessageType.SetReady), w => w.WriteBool(ready));
+
+    public void SetFillWithBots(bool fill) => SendReliable(_writer.Begin(MessageType.SetFillBots), w => w.WriteBool(fill));
+
+    public void RequestRematch()
+    {
+        if (_view.Phase == RacePhase.Finished && !LocalReady) SetReady(true);
+    }
+
+    public CarState GetRenderState(RaceCar car, float alpha)
+    {
+        if (car == _local) return CarState.Lerp(car.PreviousState, car.State, alpha);
+        return _buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer) && buffer.TrySample(_renderTick + alpha, out CarState s, out _)
+            ? s
+            : car.State;
+    }
+
+    public void Tick(CarInput localInput, bool resetCar)
+    {
+        _transport.Poll();
+        _clientTicks++;
+        _view.ClientTicks = _clientTicks;
+
+        if (_world == null || _local == null) return;
+
+        AdvanceRenderClock();
+
+        // Other cars: put them where we draw them, so our car bumps into what we see.
+        foreach (RaceCar car in _world.Cars)
+        {
+            if (car == _local) continue;
+            if (_buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer) && buffer.TrySample(_renderTick, out CarState s, out float steer))
+            {
+                car.State = s;
+                car.Input = new CarInput(0f, 0f, steer, false, false);
+            }
+        }
+
+        RacePhase phase = _view.Phase;
+        if (phase == RacePhase.Countdown) localInput = default;
+        else if (_local.Finished) localInput = AutoPilot.Drive(_local.State, _world.Track, _local.TrackHint, _local.Bot with { Throttle = 0.75f });
+
+        if (resetCar && phase == RacePhase.Racing && !_local.Finished) _world.ResetCar(_local);
+
+        _local.Input = localInput;
+        _world.Step();
+
+        if (_clientTicks % Protocol.SendInterval == 0)
+        {
+            ByteWriter w = _writer.Begin(MessageType.CarUpdate);
+            w.WriteInt(_raceId);
+            w.WriteUInt(++_sendSequence);
+            w.WriteCarState(_local.State, _local.Input.Steer);
+            _transport.Send(w.Buffer, w.Length, Delivery.Unreliable);
+        }
+    }
+
+    public void Dispose() => _transport.Dispose();
+
+    private void OnConnected()
+    {
+        Status = ClientStatus.Connected;
+        SendReliable(_writer.Begin(MessageType.Hello), w =>
+        {
+            w.WriteUShort(Protocol.Version);
+            w.WriteString(_name);
+        });
+    }
+
+    private void OnReceived(byte[] data)
+    {
+        try
+        {
+            var r = new ByteReader(data);
+            switch ((MessageType)r.ReadByte())
+            {
+                case MessageType.Welcome:
+                    PlayerId = r.ReadByte();
+                    break;
+                case MessageType.Reject:
+                    DisconnectReason = r.ReadString();
+                    break;
+                case MessageType.Lobby:
+                    ReadLobby(r);
+                    break;
+                case MessageType.RaceStart:
+                    ReadRaceStart(r);
+                    break;
+                case MessageType.Snapshot:
+                    ReadSnapshot(r);
+                    break;
+            }
+        }
+        catch (InvalidDataException)
+        {
+            // Malformed packet: ignore it.
+        }
+    }
+
+    private void ReadLobby(ByteReader r)
+    {
+        LeaderId = r.ReadByte();
+        FillWithBots = r.ReadBool();
+        RaceInProgress = r.ReadBool();
+        int count = r.ReadByte();
+        var players = new List<LobbyPlayer>(count);
+        for (int i = 0; i < count; i++)
+        {
+            players.Add(new LobbyPlayer(r.ReadByte(), r.ReadString(), r.ReadByte(), r.ReadBool()));
+        }
+
+        Players = players;
+    }
+
+    private void ReadRaceStart(ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        int laps = r.ReadByte();
+        float countdown = r.ReadFloat();
+        CarParams parameters = r.ReadCarParams();
+        int count = r.ReadByte();
+
+        var world = new World(TrackLayouts.Toybox());
+        var colors = new byte[count];
+        RaceCar? local = null;
+        for (int i = 0; i < count; i++)
+        {
+            string name = r.ReadString();
+            colors[i] = r.ReadByte();
+            byte owner = r.ReadByte();
+
+            RaceCar car = world.AddCar(parameters);
+            car.Name = name;
+            car.IsBot = owner == 0;
+            car.Simulated = owner == PlayerId;
+            if (owner == PlayerId) local = car;
+        }
+
+        // Not in this race (joined while it was running): wait in the lobby for the next one.
+        if (local == null) return;
+
+        _raceId = raceId;
+        _world = world;
+        _local = local;
+        _carColors = colors;
+        _buffers.Clear();
+        _haveServerTick = false;
+        _view.Reset(world.Cars, laps, countdown, _clientTicks);
+    }
+
+    private void ReadSnapshot(ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        if (raceId != _raceId || _world == null) return;
+
+        uint tick = r.ReadUInt();
+        var phase = (RacePhase)r.ReadByte();
+        float phaseTime = r.ReadFloat();
+        float raceTime = r.ReadFloat();
+        float countdown = r.ReadFloat();
+        float grace = r.ReadFloat();
+        int count = r.ReadByte();
+        if (count != _world.Cars.Count) return;
+
+        bool newest = !_haveServerTick || tick > _newestServerTick;
+        for (int i = 0; i < count; i++)
+        {
+            RaceCar car = _world.Cars[i];
+            CarState state = r.ReadCarState(out float steer);
+            int laps = r.ReadByte();
+            int position = r.ReadByte();
+            float finish = r.ReadFloat();
+
+            if (!newest) continue;
+            if (car != _local)
+            {
+                if (!_buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer)) _buffers[car.Id] = buffer = new SnapshotBuffer();
+                buffer.Add(tick, state, steer);
+            }
+
+            car.FinishTime = finish >= 0f ? finish : null;
+            _view.SetCar(car.Id, position, laps);
+        }
+
+        if (!newest) return;
+        _view.SetRace(phase, phaseTime, raceTime, countdown, grace >= 0f ? grace : null, _clientTicks);
+        _newestServerTick = tick;
+        _haveServerTick = true;
+    }
+
+    /// <summary>
+    /// Runs a clock that trails the newest snapshot by the interpolation delay. It ticks at a steady rate and
+    /// is corrected only slowly, and not at all for small errors: packets arrive unevenly, and chasing every
+    /// arrival makes the other cars visibly speed up and slow down.
+    /// </summary>
+    private void AdvanceRenderClock()
+    {
+        if (!_haveServerTick) return;
+
+        float target = _newestServerTick - InterpolationDelayTicks;
+        _renderTick += 1f;
+        float error = target - _renderTick;
+        if (MathF.Abs(error) > 20f) _renderTick = target;
+        else if (MathF.Abs(error) > 1.5f) _renderTick += error * 0.02f;
+    }
+
+    private void SendReliable(ByteWriter w, Action<ByteWriter> body)
+    {
+        body(w);
+        _transport.Send(w.Buffer, w.Length, Delivery.Reliable);
+    }
+
+    /// <summary>Recent snapshots of one remote car, for interpolation.</summary>
+    private sealed class SnapshotBuffer
+    {
+        private const int Capacity = 32;
+        private readonly List<(uint Tick, CarState State, float Steer)> _entries = [];
+
+        public void Add(uint tick, CarState state, float steer)
+        {
+            _entries.Add((tick, state, steer));
+            if (_entries.Count > Capacity) _entries.RemoveAt(0);
+        }
+
+        public bool TrySample(float tick, out CarState state, out float steer)
+        {
+            state = default;
+            steer = 0f;
+            if (_entries.Count == 0) return false;
+
+            if (tick <= _entries[0].Tick)
+            {
+                (_, state, steer) = _entries[0];
+                return true;
+            }
+
+            for (int i = 1; i < _entries.Count; i++)
+            {
+                if (tick <= _entries[i].Tick)
+                {
+                    var (t0, s0, steer0) = _entries[i - 1];
+                    var (t1, s1, steer1) = _entries[i];
+                    float t = (tick - t0) / Math.Max(1u, t1 - t0);
+                    state = CarState.Lerp(s0, s1, t);
+                    steer = steer0 + (steer1 - steer0) * t;
+                    return true;
+                }
+            }
+
+            // Newer than anything we have (late packets): hold the newest rather than guess.
+            (_, state, steer) = _entries[^1];
+            return true;
+        }
+    }
+
+    /// <summary>The host's race as seen by this player, ticking forward locally between snapshots.</summary>
+    private sealed class NetRaceView : IRaceView
+    {
+        private IReadOnlyList<RaceCar> _cars = [];
+        private int[] _positions = [];
+        private int[] _laps = [];
+        private RacePhase _phase;
+        private float _phaseTime;
+        private float _raceTime;
+        private float _countdown;
+        private float? _grace;
+        private long _receivedAt;
+
+        public long ClientTicks { get; set; }
+        public int Laps { get; private set; }
+
+        private float Elapsed => (ClientTicks - _receivedAt) * World.TickDelta;
+        private bool CountdownOver => _phase == RacePhase.Countdown && _countdown - Elapsed <= 0f;
+
+        public RacePhase Phase => CountdownOver ? RacePhase.Racing : _phase;
+        public float CountdownRemaining => _phase == RacePhase.Countdown ? MathF.Max(0f, _countdown - Elapsed) : 0f;
+        public float PhaseTime => CountdownOver ? Elapsed - _countdown : _phaseTime + Elapsed;
+
+        public float RaceTime => _phase switch
+        {
+            RacePhase.Countdown => CountdownOver ? Elapsed - _countdown : 0f,
+            RacePhase.Racing => _raceTime + Elapsed,
+            _ => _raceTime,
+        };
+
+        public float? GraceRemaining => _grace is { } g && _phase == RacePhase.Racing ? MathF.Max(0f, g - Elapsed) : null;
+
+        public void Reset(IReadOnlyList<RaceCar> cars, int laps, float countdown, long now)
+        {
+            _cars = cars;
+            Laps = laps;
+            _positions = Enumerable.Range(1, cars.Count).ToArray();
+            _laps = new int[cars.Count];
+            SetRace(RacePhase.Countdown, 0f, 0f, countdown, null, now);
+        }
+
+        public void SetCar(int carId, int position, int laps)
+        {
+            _positions[carId] = position;
+            _laps[carId] = laps;
+        }
+
+        public void SetRace(RacePhase phase, float phaseTime, float raceTime, float countdown, float? grace, long now)
+        {
+            _phase = phase;
+            _phaseTime = phaseTime;
+            _raceTime = raceTime;
+            _countdown = countdown;
+            _grace = grace;
+            _receivedAt = now;
+        }
+
+        public IReadOnlyList<RaceStanding> Standings() => _cars
+            .OrderBy(c => _positions[c.Id])
+            .Select((c, i) => new RaceStanding(i + 1, c, c.FinishTime, _laps[c.Id]))
+            .ToList();
+    }
+}

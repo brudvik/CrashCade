@@ -22,6 +22,12 @@ public static class TuningStore
             {
                 return JsonSerializer.Deserialize<CarParams>(File.ReadAllText(FilePath), Options) ?? new CarParams();
             }
+
+            // An exported build without its own saved tuning starts from the tuning that shipped in the game.
+            if (!OS.HasFeature("editor") && Godot.FileAccess.FileExists("res://tuning.json"))
+            {
+                return JsonSerializer.Deserialize<CarParams>(Godot.FileAccess.GetFileAsString("res://tuning.json"), Options) ?? new CarParams();
+            }
         }
         catch (Exception e)
         {

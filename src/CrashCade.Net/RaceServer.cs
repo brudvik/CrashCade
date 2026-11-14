@@ -1,0 +1,341 @@
+using CrashCade.Sim;
+
+namespace CrashCade.Net;
+
+public sealed class ServerOptions
+{
+    public int Laps = 3;
+
+    /// <summary>Fill empty grid slots with bots up to <see cref="BotFillTarget"/> cars.</summary>
+    public bool FillWithBots = true;
+    public int BotFillTarget = 4;
+
+    /// <summary>The car everyone drives. The host's tuning panel edits this; changes apply from the next race.</summary>
+    public CarParams CarParams = new();
+
+    public Func<Track> TrackFactory = TrackLayouts.Toybox;
+}
+
+/// <summary>
+/// The host: owns the lobby and the <see cref="Race"/>. Each player simulates their own car and sends
+/// its state; the host tracks laps and finish order, drives the bots and broadcasts snapshots.
+/// The host's own player connects to this like everyone else, so a dedicated server is the same code.
+/// Call <see cref="Tick"/> at <see cref="World.TickRate"/>.
+/// </summary>
+public sealed class RaceServer : IDisposable
+{
+    private static readonly (string Name, BotProfile Profile)[] Bots =
+    [
+        ("Turbo-Tove", new BotProfile(-3f, 1.00f, 10f, 2.0f)),
+        ("Dekk-Didrik", new BotProfile(3f, 0.96f, 12f, 1.5f)),
+        ("Krasj-Kari", new BotProfile(0f, 0.92f, 9f, 3.0f)),
+        ("Sladde-Sander", new BotProfile(-2f, 0.94f, 11f, 2.5f)),
+        ("Bremse-Berit", new BotProfile(2f, 0.90f, 10f, 1.0f)),
+        ("Gass-Geir", new BotProfile(-4f, 0.98f, 12f, 2.0f)),
+        ("Rally-Rita", new BotProfile(4f, 0.93f, 9f, 3.0f)),
+    ];
+
+    private readonly IServerTransport _transport;
+    private readonly ServerOptions _options;
+    private readonly ByteWriter _writer = new();
+    private readonly Dictionary<int, Player> _players = [];
+
+    private Race? _race;
+    private int _raceId;
+    private readonly Dictionary<byte, RaceCar> _carByPlayer = [];
+    private readonly Dictionary<byte, uint> _lastCarUpdate = [];
+    private byte[] _carColors = [];
+
+    private uint _tick;
+    private byte _nextPlayerId = 1;
+    private byte _leaderId;
+    private bool _lobbyDirty;
+
+    public RaceServer(IServerTransport transport, ServerOptions? options = null)
+    {
+        _transport = transport;
+        _options = options ?? new ServerOptions();
+        _transport.ClientConnected += OnConnected;
+        _transport.ClientDisconnected += OnDisconnected;
+        _transport.Received += OnReceived;
+    }
+
+    public ServerOptions Options => _options;
+    public Race? Race => _race;
+    public int PlayerCount => _players.Values.Count(p => p.Welcomed);
+
+    public void Tick()
+    {
+        _transport.Poll();
+
+        if (_race is { } race)
+        {
+            foreach (RaceCar car in race.Cars)
+            {
+                if (car.IsBot && car.Simulated) car.Input = AutoPilot.Drive(car.State, race.World.Track, car.TrackHint, car.Bot);
+            }
+
+            race.Step();
+            if (_tick % Protocol.SendInterval == 0) BroadcastSnapshot(race);
+        }
+
+        TryStartRace();
+
+        if (_lobbyDirty)
+        {
+            _lobbyDirty = false;
+            BroadcastLobby();
+        }
+
+        _tick++;
+    }
+
+    public void Dispose() => _transport.Dispose();
+
+    private void OnConnected(int connection)
+    {
+        _players[connection] = new Player(connection, _nextPlayerId++);
+        if (_nextPlayerId == 0) _nextPlayerId = 1; // 0 means "bot" in the protocol
+    }
+
+    private void OnDisconnected(int connection)
+    {
+        if (!_players.Remove(connection, out Player? player)) return;
+
+        // A player who leaves mid-race is taken over by a bot so the others can finish.
+        if (_race != null && _carByPlayer.Remove(player.Id, out RaceCar? car))
+        {
+            car.Simulated = true;
+            car.IsBot = true;
+        }
+
+        if (_leaderId == player.Id)
+        {
+            _leaderId = _players.Values.Where(p => p.Welcomed).Select(p => p.Id).DefaultIfEmpty((byte)0).Min();
+        }
+
+        if (PlayerCount == 0) _race = null;
+        _lobbyDirty = true;
+    }
+
+    private void OnReceived(int connection, byte[] data)
+    {
+        if (!_players.TryGetValue(connection, out Player? player)) return;
+
+        try
+        {
+            var r = new ByteReader(data);
+            var type = (MessageType)r.ReadByte();
+            if (type != MessageType.Hello && !player.Welcomed) return;
+
+            switch (type)
+            {
+                case MessageType.Hello:
+                    OnHello(player, r);
+                    break;
+                case MessageType.SetReady:
+                    player.Ready = r.ReadBool();
+                    _lobbyDirty = true;
+                    break;
+                case MessageType.SetFillBots:
+                    bool fill = r.ReadBool();
+                    if (player.Id == _leaderId)
+                    {
+                        _options.FillWithBots = fill;
+                        _lobbyDirty = true;
+                    }
+
+                    break;
+                case MessageType.CarUpdate:
+                    OnCarUpdate(player, r);
+                    break;
+            }
+        }
+        catch (InvalidDataException)
+        {
+            // Malformed packet: ignore it.
+        }
+    }
+
+    private void OnHello(Player player, ByteReader r)
+    {
+        if (player.Welcomed) return;
+
+        ushort version = r.ReadUShort();
+        string name = r.ReadString().Trim();
+        if (version != Protocol.Version)
+        {
+            Send(player, _writer.Begin(MessageType.Reject), Delivery.Reliable, w =>
+                w.WriteString($"Hosten har en annen versjon av spillet (protokoll {Protocol.Version}, du har {version})."));
+            _transport.Disconnect(player.Connection);
+            return;
+        }
+
+        player.Name = name.Length == 0 ? $"Spiller {player.Id}" : name[..Math.Min(name.Length, Protocol.MaxNameLength)];
+        player.Color = LowestFreeColor();
+        player.Welcomed = true;
+        if (_leaderId == 0) _leaderId = player.Id;
+
+        Send(player, _writer.Begin(MessageType.Welcome), Delivery.Reliable, w => w.WriteByte(player.Id));
+        _lobbyDirty = true;
+    }
+
+    private void OnCarUpdate(Player player, ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        uint sequence = r.ReadUInt();
+        CarState state = r.ReadCarState(out float steer);
+
+        if (raceId != _raceId || !_carByPlayer.TryGetValue(player.Id, out RaceCar? car)) return;
+        if (_lastCarUpdate.TryGetValue(player.Id, out uint last) && sequence <= last) return;
+        _lastCarUpdate[player.Id] = sequence;
+
+        state.TrackDistance = car.State.TrackDistance;
+        car.State = state;
+        car.Input = new CarInput(0f, 0f, steer, false, false);
+    }
+
+    private void TryStartRace()
+    {
+        if (_race is { Phase: not RacePhase.Finished }) return;
+
+        List<Player> players = _players.Values.Where(p => p.Welcomed).OrderBy(p => p.Id).ToList();
+        if (players.Count == 0 || players.Any(p => !p.Ready)) return;
+
+        StartRace(players);
+    }
+
+    private void StartRace(List<Player> players)
+    {
+        _raceId++;
+        var race = new Race(_options.TrackFactory(), new RaceSettings { Laps = _options.Laps });
+        CarParams parameters = _options.CarParams.Clone();
+        var colors = new List<byte>();
+        var owners = new List<byte>();
+
+        _carByPlayer.Clear();
+        _lastCarUpdate.Clear();
+
+        foreach (Player player in players)
+        {
+            RaceCar car = race.AddCar(player.Name, parameters);
+            car.Simulated = false;
+            _carByPlayer[player.Id] = car;
+            colors.Add(player.Color);
+            owners.Add(player.Id);
+            player.Ready = false;
+        }
+
+        if (_options.FillWithBots)
+        {
+            var freeColors = new Queue<byte>(Enumerable.Range(0, Protocol.MaxPlayers).Select(i => (byte)i).Except(colors));
+            for (int i = 0; race.Cars.Count < Math.Min(_options.BotFillTarget, Protocol.MaxPlayers); i++)
+            {
+                (string name, BotProfile profile) = Bots[i % Bots.Length];
+                race.AddCar(name, parameters, isBot: true, profile);
+                colors.Add(freeColors.Count > 0 ? freeColors.Dequeue() : (byte)0);
+                owners.Add(0);
+            }
+        }
+
+        _race = race;
+        _carColors = colors.ToArray();
+
+        ByteWriter w = _writer.Begin(MessageType.RaceStart);
+        w.WriteInt(_raceId);
+        w.WriteByte((byte)race.Settings.Laps);
+        w.WriteFloat(race.Settings.CountdownSeconds);
+        w.WriteCarParams(parameters);
+        w.WriteByte((byte)race.Cars.Count);
+        foreach (RaceCar car in race.Cars)
+        {
+            w.WriteString(car.Name);
+            w.WriteByte(_carColors[car.Id]);
+            w.WriteByte(owners[car.Id]);
+        }
+
+        Broadcast(w, Delivery.Reliable);
+        _lobbyDirty = true;
+    }
+
+    private void BroadcastSnapshot(Race race)
+    {
+        IReadOnlyList<RaceStanding> standings = race.Standings();
+        var positions = new byte[race.Cars.Count];
+        foreach (RaceStanding standing in standings) positions[standing.Car.Id] = (byte)standing.Position;
+
+        ByteWriter w = _writer.Begin(MessageType.Snapshot);
+        w.WriteInt(_raceId);
+        w.WriteUInt(_tick);
+        w.WriteByte((byte)race.Phase);
+        w.WriteFloat(race.PhaseTime);
+        w.WriteFloat(race.RaceTime);
+        w.WriteFloat(race.CountdownRemaining);
+        w.WriteFloat(race.GraceRemaining ?? -1f);
+        w.WriteByte((byte)race.Cars.Count);
+        foreach (RaceCar car in race.Cars)
+        {
+            w.WriteCarState(car.State, car.Input.Steer);
+            w.WriteByte((byte)Math.Min(car.Laps.LapsCompleted, race.Settings.Laps));
+            w.WriteByte(positions[car.Id]);
+            w.WriteFloat(car.FinishTime ?? -1f);
+        }
+
+        Broadcast(w, Delivery.Unreliable);
+    }
+
+    private void BroadcastLobby()
+    {
+        List<Player> players = _players.Values.Where(p => p.Welcomed).OrderBy(p => p.Id).ToList();
+
+        ByteWriter w = _writer.Begin(MessageType.Lobby);
+        w.WriteByte(_leaderId);
+        w.WriteBool(_options.FillWithBots);
+        w.WriteBool(_race is { Phase: not RacePhase.Finished });
+        w.WriteByte((byte)players.Count);
+        foreach (Player player in players)
+        {
+            w.WriteByte(player.Id);
+            w.WriteString(player.Name);
+            w.WriteByte(player.Color);
+            w.WriteBool(player.Ready);
+        }
+
+        Broadcast(w, Delivery.Reliable);
+    }
+
+    private byte LowestFreeColor()
+    {
+        var used = _players.Values.Where(p => p.Welcomed).Select(p => p.Color).ToHashSet();
+        for (byte c = 0; c < Protocol.MaxPlayers; c++)
+        {
+            if (!used.Contains(c)) return c;
+        }
+
+        return 0;
+    }
+
+    private void Broadcast(ByteWriter w, Delivery delivery)
+    {
+        foreach (Player player in _players.Values)
+        {
+            if (player.Welcomed) _transport.Send(player.Connection, w.Buffer, w.Length, delivery);
+        }
+    }
+
+    private void Send(Player player, ByteWriter w, Delivery delivery, Action<ByteWriter> body)
+    {
+        body(w);
+        _transport.Send(player.Connection, w.Buffer, w.Length, delivery);
+    }
+
+    private sealed class Player(int connection, byte id)
+    {
+        public int Connection { get; } = connection;
+        public byte Id { get; } = id;
+        public string Name { get; set; } = "";
+        public byte Color { get; set; }
+        public bool Ready { get; set; }
+        public bool Welcomed { get; set; }
+    }
+}

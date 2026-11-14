@@ -22,8 +22,21 @@ public partial class CarVisual : Node3D
     private float _pitch;
     private float _lastSpeed;
 
-    public void Build(Color color)
+    public void Build(Color color, string name)
     {
+        AddChild(new Label3D
+        {
+            Text = name,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            FontSize = 72,
+            OutlineSize = 18,
+            PixelSize = 0.01f,
+            Modulate = color.Lightened(0.35f),
+            OutlineModulate = new Color(0, 0, 0, 0.85f),
+            Position = new Vector3(0, 2.6f, 0),
+        });
+
         var paint = new StandardMaterial3D { AlbedoColor = color, Roughness = 0.35f, Metallic = 0.1f };
         var dark = new StandardMaterial3D { AlbedoColor = new Color(0.1f, 0.1f, 0.12f), Roughness = 0.9f };
         var glass = new StandardMaterial3D { AlbedoColor = new Color(0.15f, 0.2f, 0.3f), Roughness = 0.1f, Metallic = 0.4f };
@@ -76,11 +89,11 @@ public partial class CarVisual : Node3D
         AddChild(_flame);
     }
 
-    /// <summary>Places the car between the previous and current simulation tick and updates effects.</summary>
-    public void UpdateFrom(in CarState previous, in CarState current, float alpha, in CarInput input, CarParams p, float delta)
+    /// <summary>Places the car at an already interpolated state and updates its effects.</summary>
+    public void UpdateFrom(in CarState current, float steer, CarParams p, float delta)
     {
-        Position = previous.Position.ToGodot().Lerp(current.Position.ToGodot(), alpha);
-        Rotation = new Vector3(0, Mathf.LerpAngle(Convert.HeadingToYaw(previous.Heading), Convert.HeadingToYaw(current.Heading), alpha), 0);
+        Position = current.Position.ToGodot();
+        Rotation = new Vector3(0, Convert.HeadingToYaw(current.Heading), 0);
 
         float speed = current.ForwardSpeed;
         float accel = (speed - _lastSpeed) / Mathf.Max(delta, 1e-3f);
@@ -96,7 +109,7 @@ public partial class CarVisual : Node3D
 
         foreach (Node3D wheel in _frontWheels)
         {
-            wheel.Rotation = new Vector3(0, -input.Steer * 0.45f, 0);
+            wheel.Rotation = new Vector3(0, -steer * 0.45f, 0);
         }
 
         _smoke.Emitting = current.Drifting || Mathf.Abs(current.SideSlip) > 5f;

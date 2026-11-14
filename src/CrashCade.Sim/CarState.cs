@@ -47,4 +47,15 @@ public struct CarState
 
     public readonly int DriftTier(CarParams p) =>
         !Drifting ? 0 : DriftTime >= p.DriftTier2Time ? 2 : DriftTime >= p.DriftTier1Time ? 1 : 0;
+
+    /// <summary>Blends two states for rendering: motion is interpolated, discrete flags come from <paramref name="b"/>.</summary>
+    public static CarState Lerp(in CarState a, in CarState b, float t)
+    {
+        CarState result = b;
+        result.Position = Vector2.Lerp(a.Position, b.Position, t);
+        result.Velocity = Vector2.Lerp(a.Velocity, b.Velocity, t);
+        result.Heading = a.Heading + CarPhysics.WrapAngle(b.Heading - a.Heading) * t;
+        result.YawRate = a.YawRate + (b.YawRate - a.YawRate) * t;
+        return result;
+    }
 }

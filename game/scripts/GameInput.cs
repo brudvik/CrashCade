@@ -14,6 +14,7 @@ public static class GameInput
     public const string UseItem = "use_item";
     public const string ResetCar = "reset_car";
     public const string ToggleTuning = "toggle_tuning";
+    public const string Confirm = "confirm";
 
     public static void RegisterActions()
     {
@@ -43,6 +44,9 @@ public static class GameInput
         AddJoyButton(ResetCar, JoyButton.Back);
 
         Add(ToggleTuning, 0.5f, Key.F1, Key.Tab);
+
+        Add(Confirm, 0.5f, Key.Enter, Key.KpEnter);
+        AddJoyButton(Confirm, JoyButton.Start);
     }
 
     public static CarInput Read() => new(

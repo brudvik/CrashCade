@@ -10,7 +10,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\src\CrashCade.Sim\CrashCade.Sim.csproj" />
+    <ProjectReference Include="..\src\CrashCade.Steam\CrashCade.Steam.csproj" />
+    <Reference Include="Steamworks.NET">
+      <HintPath>..\third_party\steamworks\Windows-x64\Steamworks.NET.dll</HintPath>
+    </Reference>
   </ItemGroup>
 
 </Project>

@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\CrashCade.Sim\CrashCade.Sim.csproj" />
+    <ProjectReference Include="..\..\src\CrashCade.Net\CrashCade.Net.csproj" />
   </ItemGroup>
 
 </Project>

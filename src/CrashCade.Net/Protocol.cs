@@ -1,0 +1,229 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Reflection;
+using System.Text;
+using CrashCade.Sim;
+
+namespace CrashCade.Net;
+
+public static class Protocol
+{
+    /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
+    public const ushort Version = 2;
+    public const int DefaultPort = 7777;
+    public const int MaxPlayers = 8;
+    public const int MaxNameLength = 16;
+
+    /// <summary>
+    /// The host sends snapshots, and players send their car, every this many ticks. 1 = 60 Hz: a few kB/s per
+    /// player, and it keeps remote cars and race positions smooth.
+    /// </summary>
+    public const int SendInterval = 1;
+}
+
+public enum MessageType : byte
+{
+    // Player → host
+    Hello = 1,
+    SetReady = 2,
+    SetFillBots = 3,
+    CarUpdate = 4,
+
+    // Host → player
+    Welcome = 10,
+    Reject = 11,
+    Lobby = 12,
+    RaceStart = 13,
+    Snapshot = 14,
+}
+
+/// <summary>Little-endian binary writer that reuses its buffer between messages.</summary>
+public sealed class ByteWriter
+{
+    private byte[] _buffer = new byte[512];
+
+    public byte[] Buffer => _buffer;
+    public int Length { get; private set; }
+
+    public ByteWriter Begin(MessageType type)
+    {
+        Length = 0;
+        WriteByte((byte)type);
+        return this;
+    }
+
+    public void WriteByte(byte value)
+    {
+        Ensure(1);
+        _buffer[Length++] = value;
+    }
+
+    public void WriteBool(bool value) => WriteByte(value ? (byte)1 : (byte)0);
+
+    public void WriteUShort(ushort value)
+    {
+        Ensure(2);
+        BinaryPrimitives.WriteUInt16LittleEndian(_buffer.AsSpan(Length), value);
+        Length += 2;
+    }
+
+    public void WriteInt(int value)
+    {
+        Ensure(4);
+        BinaryPrimitives.WriteInt32LittleEndian(_buffer.AsSpan(Length), value);
+        Length += 4;
+    }
+
+    public void WriteUInt(uint value)
+    {
+        Ensure(4);
+        BinaryPrimitives.WriteUInt32LittleEndian(_buffer.AsSpan(Length), value);
+        Length += 4;
+    }
+
+    public void WriteFloat(float value)
+    {
+        Ensure(4);
+        BinaryPrimitives.WriteSingleLittleEndian(_buffer.AsSpan(Length), value);
+        Length += 4;
+    }
+
+    public void WriteVector2(Vector2 value)
+    {
+        WriteFloat(value.X);
+        WriteFloat(value.Y);
+    }
+
+    public void WriteString(string value)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(value);
+        WriteUShort((ushort)bytes.Length);
+        Ensure(bytes.Length);
+        bytes.CopyTo(_buffer, Length);
+        Length += bytes.Length;
+    }
+
+    private void Ensure(int extra)
+    {
+        if (Length + extra > _buffer.Length) Array.Resize(ref _buffer, Math.Max(_buffer.Length * 2, Length + extra));
+    }
+}
+
+/// <summary>Reads what <see cref="ByteWriter"/> wrote. Throws on truncated data, which callers treat as a bad packet.</summary>
+public sealed class ByteReader(byte[] data)
+{
+    private int _position;
+
+    public byte ReadByte()
+    {
+        Require(1);
+        return data[_position++];
+    }
+
+    public bool ReadBool() => ReadByte() != 0;
+
+    public ushort ReadUShort()
+    {
+        Require(2);
+        ushort v = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(_position));
+        _position += 2;
+        return v;
+    }
+
+    public int ReadInt()
+    {
+        Require(4);
+        int v = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(_position));
+        _position += 4;
+        return v;
+    }
+
+    public uint ReadUInt()
+    {
+        Require(4);
+        uint v = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(_position));
+        _position += 4;
+        return v;
+    }
+
+    public float ReadFloat()
+    {
+        Require(4);
+        float v = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(_position));
+        _position += 4;
+        return v;
+    }
+
+    public Vector2 ReadVector2() => new(ReadFloat(), ReadFloat());
+
+    public string ReadString()
+    {
+        int length = ReadUShort();
+        Require(length);
+        string s = Encoding.UTF8.GetString(data, _position, length);
+        _position += length;
+        return s;
+    }
+
+    private void Require(int count)
+    {
+        if (_position + count > data.Length) throw new InvalidDataException("Truncated packet.");
+    }
+}
+
+/// <summary>Encodings shared by several messages.</summary>
+public static class Codec
+{
+    private static readonly FieldInfo[] ParamFields = typeof(CarParams)
+        .GetFields(BindingFlags.Public | BindingFlags.Instance)
+        .Where(f => f.FieldType == typeof(float))
+        .OrderBy(f => f.Name, StringComparer.Ordinal)
+        .ToArray();
+
+    /// <summary>Position, motion and drift/boost state: everything another player needs to draw the car.</summary>
+    public static void WriteCarState(this ByteWriter w, in CarState s, float steer)
+    {
+        w.WriteVector2(s.Position);
+        w.WriteVector2(s.Velocity);
+        w.WriteFloat(s.Heading);
+        w.WriteFloat(s.YawRate);
+        w.WriteByte((byte)((s.Drifting ? 1 : 0) | (s.DriftDirection < 0 ? 2 : 0)));
+        w.WriteFloat(s.DriftTime);
+        w.WriteFloat(s.BoostTime);
+        w.WriteFloat(steer);
+    }
+
+    public static CarState ReadCarState(this ByteReader r, out float steer)
+    {
+        var s = new CarState
+        {
+            Position = r.ReadVector2(),
+            Velocity = r.ReadVector2(),
+            Heading = r.ReadFloat(),
+            YawRate = r.ReadFloat(),
+        };
+        byte flags = r.ReadByte();
+        s.Drifting = (flags & 1) != 0;
+        s.DriftDirection = s.Drifting ? ((flags & 2) != 0 ? -1 : 1) : 0;
+        s.DriftTime = r.ReadFloat();
+        s.BoostTime = r.ReadFloat();
+        steer = r.ReadFloat();
+        return s;
+    }
+
+    /// <summary>The host's car tuning, so everyone in the race drives the same car.</summary>
+    public static void WriteCarParams(this ByteWriter w, CarParams p)
+    {
+        w.WriteByte((byte)ParamFields.Length);
+        foreach (FieldInfo field in ParamFields) w.WriteFloat((float)field.GetValue(p)!);
+    }
+
+    public static CarParams ReadCarParams(this ByteReader r)
+    {
+        var p = new CarParams();
+        int count = r.ReadByte();
+        if (count != ParamFields.Length) throw new InvalidDataException("Car parameter layout mismatch.");
+        foreach (FieldInfo field in ParamFields) field.SetValue(p, r.ReadFloat());
+        return p;
+    }
+}

@@ -8,17 +8,28 @@ public sealed class RaceCar
     {
         Id = id;
         Params = parameters;
-        State = new CarState { Position = position, Heading = heading };
-        TrackQuery q = track.Query(position);
-        TrackHint = q.Segment;
-        State.TrackDistance = q.Distance;
-        PreviousState = State;
-        Laps = new LapTracker(track.Length, q.Distance);
+        Laps = null!; // set by ResetTo
+        ResetTo(track, position, heading);
     }
 
     public int Id { get; }
     public CarParams Params { get; }
-    public LapTracker Laps { get; }
+    public LapTracker Laps { get; private set; }
+
+    public string Name { get; set; } = "";
+    public bool IsBot { get; set; }
+    public BotProfile Bot { get; set; } = BotProfile.Default;
+
+    /// <summary>Race time when this car took the chequered flag, or null while still racing.</summary>
+    public float? FinishTime { get; set; }
+    public bool Finished => FinishTime.HasValue;
+
+    /// <summary>
+    /// True when this world runs the car's physics. False when the car is driven from elsewhere, e.g. a
+    /// remote player whose state arrives over the network; the world then only tracks its laps and
+    /// lets simulated cars bump into it without moving it.
+    /// </summary>
+    public bool Simulated { get; set; } = true;
 
     public CarState State;
     /// <summary>State before the latest tick, for smooth rendering between ticks.</summary>
@@ -30,6 +41,23 @@ public sealed class RaceCar
     public float CurrentLapTime { get; private set; }
     public float? LastLapTime { get; private set; }
     public float? BestLapTime { get; private set; }
+
+    /// <summary>Puts the car at a standstill at the given spot and clears all lap and race progress.</summary>
+    public void ResetTo(Track track, Vector2 position, float heading)
+    {
+        State = new CarState { Position = position, Heading = heading };
+        TrackQuery q = track.Query(position);
+        TrackHint = q.Segment;
+        State.TrackDistance = q.Distance;
+        PreviousState = State;
+        Input = default;
+        Laps = new LapTracker(track.Length, q.Distance);
+        LapTimerRunning = false;
+        CurrentLapTime = 0f;
+        LastLapTime = null;
+        BestLapTime = null;
+        FinishTime = null;
+    }
 
     internal void UpdateLaps(float dt)
     {
@@ -75,6 +103,16 @@ public sealed class World(Track track)
         return car;
     }
 
+    /// <summary>Puts every car back on its grid slot with no progress.</summary>
+    public void ResetToGrid()
+    {
+        foreach (RaceCar car in _cars)
+        {
+            (Vector2 position, float heading) = Track.GridSlot(car.Id);
+            car.ResetTo(Track, position, heading);
+        }
+    }
+
     public void ResetCar(RaceCar car)
     {
         CarPhysics.ResetToTrack(ref car.State, Track, ref car.TrackHint);
@@ -88,15 +126,34 @@ public sealed class World(Track track)
             car.PreviousState = car.State;
             car.State.Events = CarEvents.None;
             car.State.ImpactSpeed = 0f;
-            CarPhysics.Step(ref car.State, car.Input, car.Params, TickDelta);
-            TrackCollision.Resolve(ref car.State, car.Params, Track, ref car.TrackHint);
+
+            if (car.Simulated)
+            {
+                CarPhysics.Step(ref car.State, car.Input, car.Params, TickDelta);
+                TrackCollision.Resolve(ref car.State, car.Params, Track, ref car.TrackHint);
+            }
+            else
+            {
+                TrackQuery q = Track.Query(car.State.Position, car.TrackHint);
+                car.TrackHint = q.Segment;
+                car.State.TrackDistance = q.Distance;
+            }
         }
 
         for (int i = 0; i < _cars.Count; i++)
         {
             for (int j = i + 1; j < _cars.Count; j++)
             {
-                CarCollision.Resolve(ref _cars[i].State, _cars[i].Params, ref _cars[j].State, _cars[j].Params);
+                RaceCar a = _cars[i];
+                RaceCar b = _cars[j];
+                if (!a.Simulated && !b.Simulated) continue;
+
+                // A car simulated elsewhere is pushed by its own owner; here it acts as an obstacle only.
+                CarState keepA = a.State;
+                CarState keepB = b.State;
+                CarCollision.Resolve(ref a.State, a.Params, ref b.State, b.Params);
+                if (!a.Simulated) a.State = keepA;
+                if (!b.Simulated) b.State = keepB;
             }
         }
 

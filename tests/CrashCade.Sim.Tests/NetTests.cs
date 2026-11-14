@@ -1,0 +1,284 @@
+using System.Diagnostics;
+using System.Numerics;
+using CrashCade.Net;
+
+namespace CrashCade.Sim.Tests;
+
+public class NetTests
+{
+    /// <summary>A host and some players wired together in memory.</summary>
+    private sealed class Setup : IDisposable
+    {
+        public Setup(int players, int laps = 3, bool bots = false)
+        {
+            var transport = new LoopbackServerTransport();
+            Server = new RaceServer(transport, new ServerOptions { Laps = laps, FillWithBots = bots });
+            for (int i = 0; i < players; i++) Clients.Add(new RaceClient(transport.CreateClient(), $"Spiller{i}"));
+        }
+
+        public RaceServer Server { get; }
+        public List<RaceClient> Clients { get; } = [];
+
+        /// <summary>One tick everywhere. Players drive with the given function (default: autopilot).</summary>
+        public void Tick(Func<RaceClient, CarInput>? drive = null)
+        {
+            Server.Tick();
+            foreach (RaceClient client in Clients)
+            {
+                CarInput input = client.LocalCar is { } car && client.Track is { } track
+                    ? drive?.Invoke(client) ?? AutoPilot.Drive(car.State, track, car.TrackHint)
+                    : default;
+                client.Tick(input, resetCar: false);
+            }
+        }
+
+        public void TickUntil(Func<bool> condition, float maxSeconds = 120f, Func<RaceClient, CarInput>? drive = null)
+        {
+            for (int i = 0; i < maxSeconds * World.TickRate; i++)
+            {
+                if (condition()) return;
+                Tick(drive);
+            }
+
+            Assert.Fail("Condition not reached in time.");
+        }
+
+        public void AllReady()
+        {
+            foreach (RaceClient client in Clients) client.SetReady(true);
+        }
+
+        public void Dispose() => Server.Dispose();
+    }
+
+    [Fact]
+    public void Players_join_the_lobby_with_names_ids_and_a_leader()
+    {
+        using var s = new Setup(players: 2);
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+
+        RaceClient first = s.Clients[0];
+        Assert.Equal(ClientStatus.Connected, first.Status);
+        Assert.True(first.IsLeader);
+        Assert.False(s.Clients[1].IsLeader);
+        Assert.Equal(["Spiller0", "Spiller1"], first.Players.Select(p => p.Name));
+        Assert.Equal(2, first.Players.Select(p => p.Color).Distinct().Count());
+    }
+
+    [Fact]
+    public void Race_starts_only_when_everyone_is_ready()
+    {
+        using var s = new Setup(players: 2);
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+
+        s.Clients[0].SetReady(true);
+        for (int i = 0; i < 30; i++) s.Tick();
+        Assert.Null(s.Server.Race);
+
+        s.Clients[1].SetReady(true);
+        s.TickUntil(() => s.Clients.All(c => c.LocalCar != null));
+        Assert.Equal(2, s.Server.Race!.Cars.Count);
+        Assert.All(s.Clients, c => Assert.Equal(2, c.Cars.Count));
+    }
+
+    [Fact]
+    public void Bots_fill_up_the_grid_when_enabled()
+    {
+        using var s = new Setup(players: 1, bots: true);
+        s.TickUntil(() => s.Clients[0].Players.Count == 1);
+        s.AllReady();
+        s.TickUntil(() => s.Clients[0].LocalCar != null);
+
+        Assert.Equal(4, s.Clients[0].Cars.Count);
+        Assert.Equal(3, s.Clients[0].Cars.Count(c => c.IsBot));
+    }
+
+    [Fact]
+    public void Each_player_sees_the_other_car_move()
+    {
+        using var s = new Setup(players: 2);
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+        s.AllReady();
+        s.TickUntil(() => s.Clients.All(c => c.LocalCar != null));
+
+        RaceClient a = s.Clients[0];
+        RaceClient b = s.Clients[1];
+        Vector2 startOfBInA = a.Cars[b.LocalCar!.Id].State.Position;
+
+        s.TickUntil(() => a.View!.Phase == RacePhase.Racing);
+        for (int i = 0; i < 3 * World.TickRate; i++) s.Tick();
+
+        Vector2 bAsSeenByA = a.Cars[b.LocalCar.Id].State.Position;
+        Vector2 bItself = b.LocalCar.State.Position;
+        Assert.True(Vector2.Distance(startOfBInA, bAsSeenByA) > 20f, "A should see B drive off.");
+        Assert.True(Vector2.Distance(bAsSeenByA, bItself) < 8f, "A's view of B should trail B by only ~100 ms.");
+    }
+
+    [Fact]
+    public void Cars_cannot_drive_during_the_countdown()
+    {
+        using var s = new Setup(players: 1);
+        s.TickUntil(() => s.Clients[0].Players.Count == 1);
+        s.AllReady();
+        s.TickUntil(() => s.Clients[0].LocalCar != null);
+
+        RaceCar car = s.Clients[0].LocalCar!;
+        Vector2 start = car.State.Position;
+        for (int i = 0; i < World.TickRate; i++) s.Tick(_ => new CarInput(1f, 0f, 0f, false, false));
+
+        Assert.Equal(RacePhase.Countdown, s.Clients[0].View!.Phase);
+        Assert.Equal(start, car.State.Position);
+    }
+
+    [Fact]
+    public void A_full_online_race_finishes_with_the_same_results_everywhere_and_allows_a_rematch()
+    {
+        using var s = new Setup(players: 2, laps: 1);
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+        s.AllReady();
+        s.TickUntil(() => s.Clients.All(c => c.View?.Phase == RacePhase.Finished));
+
+        string[] hostResults = s.Server.Race!.Standings().Select(st => st.Car.Name).ToArray();
+        foreach (RaceClient client in s.Clients)
+        {
+            Assert.Equal(hostResults, client.View!.Standings().Select(st => st.Car.Name));
+            Assert.All(client.View.Standings(), st => Assert.NotNull(st.FinishTime));
+        }
+
+        int generation = s.Clients[0].RaceGeneration;
+        foreach (RaceClient client in s.Clients) client.RequestRematch();
+        s.TickUntil(() => s.Clients.All(c => c.RaceGeneration > generation));
+        Assert.All(s.Clients, c => Assert.Equal(RacePhase.Countdown, c.View!.Phase));
+    }
+
+    [Fact]
+    public void A_player_who_leaves_mid_race_is_taken_over_by_a_bot()
+    {
+        using var s = new Setup(players: 2, laps: 1);
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+        s.AllReady();
+        s.TickUntil(() => s.Clients.All(c => c.View?.Phase == RacePhase.Racing));
+
+        RaceClient leaver = s.Clients[1];
+        int carId = leaver.LocalCar!.Id;
+        leaver.Dispose();
+        s.Clients.Remove(leaver);
+        for (int i = 0; i < 10; i++) s.Tick();
+
+        RaceCar car = s.Server.Race!.Cars[carId];
+        Assert.True(car.IsBot);
+        Assert.True(car.Simulated);
+        Assert.Single(s.Clients[0].Players);
+
+        // The race can still be finished.
+        s.TickUntil(() => s.Clients[0].View!.Phase == RacePhase.Finished);
+    }
+
+    [Fact]
+    public void Host_can_listen_on_several_transports_at_once()
+    {
+        // The host's own player on one transport, a remote player on another (like loopback + Steam).
+        var local = new LoopbackServerTransport();
+        var remote = new LoopbackServerTransport();
+        using var server = new RaceServer(new CompositeServerTransport(local, remote), new ServerOptions { Laps = 1, FillWithBots = false });
+        var clients = new[] { new RaceClient(local.CreateClient(), "Vert"), new RaceClient(remote.CreateClient(), "Gjest") };
+
+        void Tick()
+        {
+            server.Tick();
+            foreach (RaceClient c in clients)
+            {
+                CarInput input = c.LocalCar is { } car && c.Track is { } track ? AutoPilot.Drive(car.State, track, car.TrackHint) : default;
+                c.Tick(input, false);
+            }
+        }
+
+        for (int i = 0; i < 30 && clients.Any(c => c.Players.Count < 2); i++) Tick();
+        Assert.All(clients, c => Assert.Equal(["Vert", "Gjest"], c.Players.Select(p => p.Name)));
+        Assert.NotEqual(clients[0].PlayerId, clients[1].PlayerId);
+
+        foreach (RaceClient c in clients) c.SetReady(true);
+        for (int i = 0; i < 120 * World.TickRate && clients.Any(c => c.View?.Phase != RacePhase.Finished); i++) Tick();
+        Assert.All(clients, c => Assert.Equal(RacePhase.Finished, c.View!.Phase));
+    }
+
+    [Fact]
+    public void Remote_cars_move_smoothly_over_real_udp()
+    {
+        using var serverTransport = new LiteNetServerTransport(0);
+        using var server = new RaceServer(serverTransport, new ServerOptions { FillWithBots = false });
+        using var a = new RaceClient(new LiteNetClientTransport("127.0.0.1", serverTransport.Port), "A");
+        using var b = new RaceClient(new LiteNetClientTransport("127.0.0.1", serverTransport.Port), "B");
+
+        // Real time at 60 Hz, like the game.
+        var clock = Stopwatch.StartNew();
+        double next = 0;
+        void Tick()
+        {
+            while (clock.Elapsed.TotalSeconds < next) Thread.Sleep(0);
+            next += World.TickDelta;
+            server.Tick();
+            foreach (RaceClient c in new[] { a, b })
+            {
+                CarInput input = c.LocalCar is { } car && c.Track is { } track ? AutoPilot.Drive(car.State, track, car.TrackHint) : default;
+                c.Tick(input, false);
+            }
+        }
+
+        void TickUntil(Func<bool> condition)
+        {
+            for (int i = 0; i < 20 * World.TickRate && !condition(); i++) Tick();
+            Assert.True(condition());
+        }
+
+        TickUntil(() => a.Players.Count == 2 && b.Players.Count == 2);
+        a.SetReady(true);
+        b.SetReady(true);
+        TickUntil(() => a.LocalCar != null && b.LocalCar != null && a.View!.Phase == RacePhase.Racing);
+
+        // Let B get up to speed, then watch B's car from A's screen for three seconds.
+        for (int i = 0; i < 2 * World.TickRate; i++) Tick();
+        RaceCar bOnA = a.Cars[b.LocalCar!.Id];
+        var steps = new List<float>();
+        Vector2 last = a.GetRenderState(bOnA, 0f).Position;
+        for (int i = 0; i < 3 * World.TickRate; i++)
+        {
+            Tick();
+            Vector2 now = a.GetRenderState(bOnA, 0f).Position;
+            steps.Add(Vector2.Distance(last, now));
+            last = now;
+        }
+
+        float mean = steps.Average();
+        int uneven = steps.Count(d => d < mean * 0.6f || d > mean * 1.4f);
+        Assert.True(mean > 0.2f, $"B should be moving (mean step {mean:0.000} m).");
+        Assert.True(uneven <= steps.Count / 50, $"{uneven} of {steps.Count} steps were uneven (mean {mean:0.000} m, min {steps.Min():0.000}, max {steps.Max():0.000}).");
+    }
+
+    [Fact]
+    public void Works_over_real_udp_on_localhost()
+    {
+        using var serverTransport = new LiteNetServerTransport(0);
+        using var server = new RaceServer(serverTransport, new ServerOptions { FillWithBots = true });
+        using var client = new RaceClient(new LiteNetClientTransport("127.0.0.1", serverTransport.Port), "Udp");
+
+        var clock = Stopwatch.StartNew();
+        bool readySent = false;
+        while (clock.Elapsed < TimeSpan.FromSeconds(10) && client.LocalCar == null)
+        {
+            server.Tick();
+            client.Tick(default, false);
+            if (!readySent && client.Players.Count == 1)
+            {
+                client.SetReady(true);
+                readySent = true;
+            }
+
+            Thread.Sleep(5);
+        }
+
+        Assert.Equal(ClientStatus.Connected, client.Status);
+        Assert.NotNull(client.LocalCar);
+        Assert.Equal(4, client.Cars.Count);
+    }
+}
