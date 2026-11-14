@@ -13,13 +13,34 @@ public static class CarPhysics
         float steer = Math.Clamp(input.Steer, -1f, 1f);
         float throttle = Math.Clamp(input.Throttle, 0f, 1f);
         float brake = Math.Clamp(input.Brake, 0f, 1f);
+        bool driftButton = input.Drift;
+
+        // Knock timers. A spin takes the controls away for a moment, then protects the car briefly.
+        s.ProtectedTime = MathF.Max(0f, s.ProtectedTime - dt);
+        s.DizzyTime = MathF.Max(0f, s.DizzyTime - dt);
+        s.SkidTime = MathF.Max(0f, s.SkidTime - dt);
+        bool spinning = s.SpinTime > 0f;
+        if (spinning)
+        {
+            s.SpinTime -= dt;
+            if (s.SpinTime <= 0f)
+            {
+                s.SpinTime = 0f;
+                s.ProtectedTime = p.ProtectionTime;
+            }
+
+            steer = 0f;
+            throttle *= 0.4f;
+            brake = 0f;
+            driftButton = false;
+        }
 
         Vector2 forward = s.Forward;
         Vector2 right = s.Right;
         float vF = Vector2.Dot(s.Velocity, forward);
         float vR = Vector2.Dot(s.Velocity, right);
 
-        UpdateDrift(ref s, p, steer, brake, input.Drift, vF, dt);
+        UpdateDrift(ref s, p, steer, brake, driftButton, vF, dt);
 
         // Longitudinal speed.
         float maxSpeed = p.MaxSpeed + (s.BoostTime > 0f ? p.BoostExtraSpeed : 0f);
@@ -68,11 +89,18 @@ public static class CarPhysics
             : steer;
         float turnMultiplier = s.Drifting ? p.DriftTurnMultiplier : 1f;
 
-        s.YawRate = effectiveSteer * p.TurnRate * lowSpeedFactor * highSpeedFactor * turnMultiplier * MathF.Sign(vF);
+        s.YawRate = effectiveSteer * p.TurnRate * lowSpeedFactor * highSpeedFactor * turnMultiplier * MathF.Sign(vF) + s.SpinRate;
         s.Heading = WrapAngle(s.Heading + s.YawRate * dt);
 
+        // A spin keeps turning for its whole duration; a wobble from a bump dies out quickly.
+        s.SpinRate *= MathF.Exp(-(spinning ? 1.2f : 6f) * dt);
+
         // Grip: bleed off sideways velocity. Recomposed on the old axes, so the slide emerges next tick.
-        vR *= MathF.Exp(-(s.Drifting ? p.DriftGrip : p.Grip) * dt);
+        float grip = spinning ? p.SpinGrip
+            : s.Drifting ? p.DriftGrip
+            : s.SkidTime > 0f ? MathF.Min(p.Grip, p.DriftGrip * 1.2f)
+            : p.Grip;
+        vR *= MathF.Exp(-grip * dt);
         s.Velocity = forward * vF + right * vR;
         s.Position += s.Velocity * dt;
     }
@@ -90,6 +118,9 @@ public static class CarPhysics
         s.DriftDirection = 0;
         s.DriftTime = 0f;
         s.BoostTime = 0f;
+        s.SpinTime = 0f;
+        s.SpinRate = 0f;
+        s.SkidTime = 0f;
         s.TrackDistance = q.Distance;
     }
 

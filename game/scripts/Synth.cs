@@ -1,0 +1,324 @@
+using Godot;
+
+namespace CrashCade.Game;
+
+/// <summary>
+/// Every sound in the game is synthesised here at startup: no audio files, nothing to license.
+/// Samples are mono floats in -1..1 at <see cref="Rate"/>, turned into Godot WAV streams.
+/// </summary>
+public static class Synth
+{
+    public const int Rate = 44100;
+
+    public static AudioStreamWav ToWav(float[] samples, bool loop = false)
+    {
+        var data = new byte[samples.Length * 2];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            short v = (short)Math.Clamp(samples[i] * 32767f, -32768f, 32767f);
+            data[2 * i] = (byte)v;
+            data[2 * i + 1] = (byte)(v >> 8);
+        }
+
+        var wav = new AudioStreamWav
+        {
+            Format = AudioStreamWav.FormatEnum.Format16Bits,
+            MixRate = Rate,
+            Stereo = false,
+            Data = data,
+        };
+
+        if (loop)
+        {
+            wav.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
+            wav.LoopBegin = 0;
+            wav.LoopEnd = samples.Length;
+        }
+
+        return wav;
+    }
+
+    // ---------- Sound effects ----------
+
+    public static float[] Beep(float frequency, float duration) => Render(duration, t =>
+        Square(frequency * t) * 0.35f * Envelope(t, 0.005f, duration - 0.005f, duration));
+
+    /// <summary>"GO!": a bright rising two-note chord.</summary>
+    public static float[] Go() => Render(0.7f, t =>
+    {
+        float f = t < 0.12f ? 784f : 1175f;
+        return (Square(f * t) * 0.25f + Square(f * 1.5f * t) * 0.12f) * Envelope(t, 0.005f, 0.5f, 0.7f);
+    });
+
+    /// <summary>A cartoon "bonk": a quick pitch drop with a click.</summary>
+    public static float[] Bonk()
+    {
+        var rng = new Random(1);
+        float phase = 0f;
+        return Render(0.25f, t =>
+        {
+            float f = 260f * MathF.Exp(-t * 9f) + 60f;
+            phase += f / Rate;
+            float click = t < 0.012f ? (rng.NextSingle() * 2f - 1f) * (1f - t / 0.012f) : 0f;
+            return (Sine(phase) * 0.6f + click * 0.3f) * Envelope(t, 0.002f, 0.05f, 0.25f);
+        });
+    }
+
+    /// <summary>A springy "boing" for car-on-car bumps.</summary>
+    public static float[] Boing()
+    {
+        float phase = 0f;
+        return Render(0.5f, t =>
+        {
+            float f = 260f + 160f * MathF.Sin(t * 45f) * MathF.Exp(-t * 6f) + 120f * t;
+            phase += f / Rate;
+            return Sine(phase) * 0.55f * Envelope(t, 0.005f, 0.1f, 0.5f);
+        });
+    }
+
+    /// <summary>A crunchy crash: filtered noise burst over a low thump.</summary>
+    public static float[] Crash()
+    {
+        var rng = new Random(2);
+        float low = 0f;
+        float phase = 0f;
+        return Render(0.45f, t =>
+        {
+            float noise = rng.NextSingle() * 2f - 1f;
+            low += (noise - low) * 0.25f;
+            float f = 90f * MathF.Exp(-t * 6f) + 40f;
+            phase += f / Rate;
+            return (low * 0.6f + Sine(phase) * 0.4f) * Envelope(t, 0.002f, 0.08f, 0.45f);
+        });
+    }
+
+    /// <summary>Boost whoosh: noise swept upwards.</summary>
+    public static float[] Whoosh()
+    {
+        var rng = new Random(3);
+        float lp = 0f, lp2 = 0f;
+        return Render(0.75f, t =>
+        {
+            float noise = rng.NextSingle() * 2f - 1f;
+            float cutoff = 0.03f + 0.25f * (t / 0.75f);
+            lp += (noise - lp) * cutoff;
+            lp2 += (lp - lp2) * cutoff;
+            return (lp - lp2) * 2.2f * Envelope(t, 0.15f, 0.2f, 0.75f);
+        });
+    }
+
+    /// <summary>Tyre squeal, made to loop seamlessly.</summary>
+    public static float[] SkidLoop()
+    {
+        var rng = new Random(4);
+        float lp = 0f, lp2 = 0f, phase = 0f;
+        float[] samples = Render(1f, t =>
+        {
+            float noise = rng.NextSingle() * 2f - 1f;
+            lp += (noise - lp) * 0.35f;
+            lp2 += (lp - lp2) * 0.12f;
+            phase += (1400f + 60f * MathF.Sin(t * Mathf.Tau * 7f)) / Rate;
+            return ((lp - lp2) * 0.6f + Sine(phase) * 0.12f) * (0.8f + 0.2f * MathF.Sin(t * Mathf.Tau * 18f));
+        });
+        return Crossfade(samples, Rate / 20);
+    }
+
+    public static float[] Click() => Render(0.04f, t => Square(1800f * t) * 0.25f * (1f - t / 0.04f));
+
+    public static float[] Ding() => Render(0.6f, t =>
+        (Sine(1318.5f * t) * 0.35f + Sine(1975.5f * t) * 0.15f) * MathF.Exp(-t * 6f));
+
+    /// <summary>Victory fanfare: a quick major arpeggio and a held chord.</summary>
+    public static float[] Fanfare() => Render(1.3f, t =>
+    {
+        float[] notes = [523.25f, 659.25f, 783.99f, 1046.5f];
+        int i = Math.Min((int)(t / 0.11f), 3);
+        float local = t - i * 0.11f;
+        float tone = Square(notes[i] * t) * 0.22f + (i == 3 ? Square(notes[1] * t) * 0.1f + Square(notes[2] * t) * 0.1f : 0f);
+        return tone * (i < 3 ? Envelope(local, 0.004f, 0.09f, 0.11f) : Envelope(local, 0.004f, 0.8f, 1.3f - 0.33f));
+    });
+
+    /// <summary>A small crowd cheering: many noisy "voices" with wobbling pitch.</summary>
+    public static float[] Cheer()
+    {
+        var rng = new Random(5);
+        var voices = Enumerable.Range(0, 10).Select(_ => (f: 300f + rng.NextSingle() * 500f, rate: 3f + rng.NextSingle() * 4f, phase: 0f)).ToArray();
+        float lp = 0f;
+        return Render(1.6f, t =>
+        {
+            float sum = 0f;
+            for (int v = 0; v < voices.Length; v++)
+            {
+                voices[v].phase += voices[v].f * (1f + 0.08f * MathF.Sin(t * voices[v].rate * Mathf.Tau)) / Rate;
+                sum += Saw(voices[v].phase) * (0.5f + 0.5f * MathF.Sin(t * voices[v].rate * 2.3f + v));
+            }
+
+            float noise = rng.NextSingle() * 2f - 1f;
+            lp += (sum * 0.08f + noise * 0.15f - lp) * 0.2f;
+            return lp * 1.6f * Envelope(t, 0.15f, 0.6f, 1.6f);
+        });
+    }
+
+    // ---------- Music ----------
+
+    /// <summary>
+    /// A cheerful 16-bar loop at 132 BPM in C major: I–V–vi–IV with bass, a seeded melody, arpeggios and drums.
+    /// Notes near the end wrap around to the start, so the loop is seamless.
+    /// </summary>
+    public static float[] Music()
+    {
+        const float bpm = 132f;
+        const int bars = 16;
+        float beat = 60f / bpm;
+        int total = (int)(bars * 4 * beat * Rate);
+        var mix = new float[total];
+        var rng = new Random(2026);
+
+        int[][] chords = [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12]]; // C, G, Am, F (semitones from C)
+        int[] scale = [0, 2, 4, 7, 9, 12, 14, 16]; // C major pentatonic
+
+        // A two-bar melody motif, reused with small changes.
+        var motif = new int?[16];
+        for (int i = 0; i < 16; i++) motif[i] = rng.NextSingle() < 0.3f ? null : scale[rng.Next(scale.Length)];
+
+        for (int bar = 0; bar < bars; bar++)
+        {
+            int[] chord = chords[bar % 4];
+            float barStart = bar * 4 * beat;
+
+            for (int eighth = 0; eighth < 8; eighth++)
+            {
+                float time = barStart + eighth * beat / 2f;
+
+                // Bass: root and octave, bouncing on eighths.
+                int bassNote = chord[0] + (eighth % 2 == 1 ? 12 : 0);
+                AddNote(mix, time, beat * 0.45f, Freq(bassNote - 24), Waveform.Square, 0.16f);
+
+                // Hi-hat on every eighth, kick on 1 and 3, snare on 2 and 4.
+                AddDrum(mix, time, Drum.Hat, 0.06f, rng);
+                if (eighth % 4 == 0) AddDrum(mix, time, Drum.Kick, 0.5f, rng);
+                if (eighth % 4 == 2) AddDrum(mix, time, Drum.Snare, 0.22f, rng);
+
+                // Melody (from bar 4 on), varied in the second half.
+                if (bar >= 4)
+                {
+                    int index = (bar % 2) * 8 + eighth;
+                    int? note = motif[index];
+                    if (bar >= 12 && rng.NextSingle() < 0.25f) note = chord[rng.Next(3)] + 12;
+                    if (note is { } n) AddNote(mix, time, beat * 0.42f, Freq(n + 12), Waveform.Pulse, 0.1f);
+                }
+            }
+
+            // Sparkly arpeggio on sixteenths.
+            for (int s = 0; s < 16; s++)
+            {
+                int note = chord[s % 3] + (s % 6 >= 3 ? 12 : 0);
+                AddNote(mix, barStart + s * beat / 4f, beat * 0.2f, Freq(note + 12), Waveform.Triangle, 0.045f);
+            }
+        }
+
+        for (int i = 0; i < mix.Length; i++) mix[i] = MathF.Tanh(mix[i] * 1.2f) * 0.8f;
+        return mix;
+    }
+
+    private enum Waveform
+    {
+        Square,
+        Pulse,
+        Triangle,
+    }
+
+    private enum Drum
+    {
+        Kick,
+        Snare,
+        Hat,
+    }
+
+    private static float Freq(int semitonesFromC4) => 261.63f * MathF.Pow(2f, semitonesFromC4 / 12f);
+
+    private static void AddNote(float[] mix, float start, float duration, float frequency, Waveform wave, float gain)
+    {
+        int first = (int)(start * Rate);
+        int count = (int)(duration * Rate);
+        for (int i = 0; i < count; i++)
+        {
+            float t = (float)i / Rate;
+            float p = frequency * t;
+            float v = wave switch
+            {
+                Waveform.Square => Square(p),
+                Waveform.Pulse => (p - MathF.Floor(p)) < 0.25f ? 1f : -1f,
+                _ => 1f - 4f * MathF.Abs((p - MathF.Floor(p)) - 0.5f),
+            };
+            mix[(first + i) % mix.Length] += v * gain * Envelope(t, 0.004f, duration * 0.7f, duration);
+        }
+    }
+
+    private static void AddDrum(float[] mix, float start, Drum drum, float gain, Random rng)
+    {
+        int first = (int)(start * Rate);
+        float duration = drum switch { Drum.Kick => 0.18f, Drum.Snare => 0.14f, _ => 0.035f };
+        int count = (int)(duration * Rate);
+        float phase = 0f, hp = 0f, last = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            float t = (float)i / Rate;
+            float noise = rng.NextSingle() * 2f - 1f;
+            float v;
+            switch (drum)
+            {
+                case Drum.Kick:
+                    phase += (45f + 100f * MathF.Exp(-t * 30f)) / Rate;
+                    v = Sine(phase) * MathF.Exp(-t * 18f);
+                    break;
+                case Drum.Snare:
+                    phase += 190f / Rate;
+                    v = (noise * 0.8f + Sine(phase) * 0.4f) * MathF.Exp(-t * 25f);
+                    break;
+                default:
+                    hp = 0.8f * (hp + noise - last);
+                    last = noise;
+                    v = hp * MathF.Exp(-t * 90f);
+                    break;
+            }
+
+            mix[(first + i) % mix.Length] += v * gain;
+        }
+    }
+
+    // ---------- Building blocks ----------
+
+    private static float[] Render(float seconds, Func<float, float> sample)
+    {
+        var samples = new float[(int)(seconds * Rate)];
+        for (int i = 0; i < samples.Length; i++) samples[i] = sample((float)i / Rate);
+        return samples;
+    }
+
+    private static float Sine(float phase) => MathF.Sin(phase * Mathf.Tau);
+
+    private static float Square(float phase) => (phase - MathF.Floor(phase)) < 0.5f ? 1f : -1f;
+
+    private static float Saw(float phase) => 2f * (phase - MathF.Floor(phase)) - 1f;
+
+    /// <summary>Attack, hold, then fade to zero at <paramref name="end"/>.</summary>
+    private static float Envelope(float t, float attack, float decayStart, float end)
+    {
+        if (t < attack) return t / attack;
+        if (t < decayStart) return 1f;
+        return MathF.Max(0f, 1f - (t - decayStart) / MathF.Max(end - decayStart, 1e-4f));
+    }
+
+    /// <summary>Blends the end of a buffer into its start and drops the end, so it loops without a click.</summary>
+    private static float[] Crossfade(float[] samples, int length)
+    {
+        for (int i = 0; i < length; i++)
+        {
+            float k = (float)i / length;
+            samples[i] = samples[i] * k + samples[samples.Length - length + i] * (1f - k);
+        }
+
+        return samples[..^length];
+    }
+}

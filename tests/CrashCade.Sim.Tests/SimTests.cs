@@ -134,6 +134,26 @@ public class TrackTests
     }
 
     [Fact]
+    public void Toybox_has_no_curve_tighter_than_the_rails_can_follow()
+    {
+        // The rails sit ~9 m from the centreline. A curve tighter than that folds the inner edge of the
+        // track mesh into a spike, so keep a healthy margin.
+        Track t = TrackLayouts.Toybox();
+        ReadOnlySpan<Vector2> p = t.Points;
+        float tightest = float.MaxValue;
+        for (int i = 0; i < p.Length; i++)
+        {
+            Vector2 a = p[(i - 3 + p.Length) % p.Length], b = p[i], c = p[(i + 3) % p.Length];
+            float area = MathF.Abs((b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y)) / 2f;
+            if (area < 1e-4f) continue;
+            float radius = Vector2.Distance(a, b) * Vector2.Distance(b, c) * Vector2.Distance(c, a) / (4f * area);
+            tightest = MathF.Min(tightest, radius);
+        }
+
+        Assert.True(tightest > t.HalfWidth + 5f, $"Tightest curve radius is {tightest:0.0} m.");
+    }
+
+    [Fact]
     public void Toybox_layout_has_sensible_length_and_grid()
     {
         Track t = TrackLayouts.Toybox();

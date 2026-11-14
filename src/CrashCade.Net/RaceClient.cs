@@ -128,6 +128,15 @@ public sealed class RaceClient : IRaceSession
         _local.Input = localInput;
         _world.Step();
 
+        // We hit someone: their game applies the knock, via the host (which also counts it).
+        foreach (HitEffect hit in _world.OutgoingHits)
+        {
+            ByteWriter report = _writer.Begin(MessageType.HitOn);
+            report.WriteInt(_raceId);
+            report.WriteHitEffect(hit);
+            _transport.Send(report.Buffer, report.Length, Delivery.Reliable);
+        }
+
         if (_clientTicks % Protocol.SendInterval == 0)
         {
             ByteWriter w = _writer.Begin(MessageType.CarUpdate);
@@ -171,6 +180,9 @@ public sealed class RaceClient : IRaceSession
                     break;
                 case MessageType.Snapshot:
                     ReadSnapshot(r);
+                    break;
+                case MessageType.HitOn:
+                    ReadHit(r);
                     break;
             }
         }
@@ -231,6 +243,15 @@ public sealed class RaceClient : IRaceSession
         _view.Reset(world.Cars, laps, countdown, _clientTicks);
     }
 
+    /// <summary>Someone hit our car: feel it.</summary>
+    private void ReadHit(ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        HitEffect hit = r.ReadHitEffect();
+        if (raceId != _raceId || _local == null || hit.VictimId != _local.Id) return;
+        hit.ApplyTo(ref _local.State);
+    }
+
     private void ReadSnapshot(ByteReader r)
     {
         int raceId = r.ReadInt();
@@ -253,6 +274,9 @@ public sealed class RaceClient : IRaceSession
             int laps = r.ReadByte();
             int position = r.ReadByte();
             float finish = r.ReadFloat();
+            int spinsCaused = r.ReadByte();
+            int timesSpun = r.ReadByte();
+            int headOns = r.ReadByte();
 
             if (!newest) continue;
             if (car != _local)
@@ -262,6 +286,9 @@ public sealed class RaceClient : IRaceSession
             }
 
             car.FinishTime = finish >= 0f ? finish : null;
+            car.SpinsCaused = spinsCaused;
+            car.TimesSpun = timesSpun;
+            car.HeadOns = headOns;
             _view.SetCar(car.Id, position, laps);
         }
 

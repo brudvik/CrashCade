@@ -13,7 +13,7 @@ namespace CrashCade.Game;
 ///
 /// Command-line shortcuts for testing (after <c>--</c>): <c>--offline</c>, <c>--host</c>,
 /// <c>--join ADDRESS_OR_ROOM_CODE</c>, <c>--name NAME</c>, <c>--ready</c>, <c>--autopilot</c>, <c>--no-steam</c>,
-/// <c>--screenshots DIR</c> (saves a screenshot every 3 seconds of real time).
+/// <c>--screenshots DIR</c> (saves a screenshot every 3 seconds of real time), <c>--autodrift</c>, <c>--laps N</c>.
 /// </summary>
 public partial class Main : Node3D
 {
@@ -23,6 +23,16 @@ public partial class Main : Node3D
     private CarParams _tuningParams = null!;
     private Track _menuTrack = null!;
     private RaceVisuals _visuals = null!;
+    private Playroom _playroom = null!;
+    private Effects _effects = null!;
+    private SpeedLines _speedLines = null!;
+    private Showcase _showcase = null!;
+    private bool _podiumShown;
+    private bool _localFinishedShown;
+    private GameAudio _audio = null!;
+    private int _lastCountdownNumber = -1;
+    private RacePhase _lastPhase = RacePhase.Finished;
+    private int _lastLaps;
     private FollowCamera _camera = null!;
     private Hud _hud = null!;
     private TuningPanel _tuning = null!;
@@ -39,14 +49,32 @@ public partial class Main : Node3D
     private bool _steamJoinPending;
     private bool _autopilot;
     private bool _autoReady;
-    private float _menuCameraDistance;
     private string? _screenshotDir;
     private float _screenshotTimer;
     private int _screenshotIndex;
+    private float _screenshotInterval = 3f;
+    private bool _crashTestDone;
+    private SkidMarks skids = null!;
+    private Label _fps = null!;
+    private float _fpsTimer;
+    private float _fpsWorst;
+    private int _fpsFrames;
 
     public override void _Ready()
     {
         GameInput.RegisterActions();
+        ThemeDB.FallbackFont = UiTheme.Body;
+
+        // Clean edges: FXAA smooths both geometry and the ink lines (MSAA would not touch the lines and makes
+        // the depth/normal buffers the outline reads speckled). Hard shadows fit the cartoon look and avoid
+        // the noisy dithering of soft shadow filtering.
+        GetViewport().Msaa3D = Viewport.Msaa.Disabled;
+        GetViewport().ScreenSpaceAA = Viewport.ScreenSpaceAAEnum.Fxaa;
+        RenderingServer.DirectionalSoftShadowFilterSetQuality(RenderingServer.ShadowQuality.Hard);
+        RenderingServer.DirectionalShadowAtlasSetSize(4096, true);
+        GetTree().Root.Theme = UiTheme.Shared;
+        _audio = new GameAudio { Name = "Audio" };
+        AddChild(_audio);
         _tuningParams = TuningStore.Load();
         _menuTrack = TrackLayouts.Toybox();
         _autopilot = HasArg("--autopilot");
@@ -54,18 +82,51 @@ public partial class Main : Node3D
 
         AddChild(CreateEnvironment());
         AddChild(CreateSun());
-        AddChild(TrackBuilder.Build(_menuTrack));
+        _playroom = new Playroom { Name = "Playroom" };
+        AddChild(_playroom);
+        _playroom.Build(_menuTrack);
+
+        _effects = new Effects { Name = "Effects" };
+        AddChild(_effects);
+        skids = new SkidMarks { Name = "SkidMarks" };
+        AddChild(skids);
 
         _visuals = new RaceVisuals { Name = "Cars" };
         AddChild(_visuals);
+        _visuals.Setup(_effects, skids, _playroom);
+        _visuals.BoostStarted += visual =>
+        {
+            _audio.Boost(visual.GlobalPosition);
+            if (_session?.LocalCar is { } local && _visuals.VisualOf(local) == visual) _camera.Punch(9f);
+        };
+        _visuals.Impact += _audio.Impact;
+
+        _speedLines = new SpeedLines { Name = "SpeedLines" };
+        AddChild(_speedLines);
+
+        _showcase = new Showcase { Name = "Showcase" };
+        AddChild(_showcase);
+
+        var fpsLayer = new CanvasLayer { Name = "FpsLayer", Layer = 20 };
+        AddChild(fpsLayer);
+        _fps = new Label
+        {
+            AnchorLeft = 0.5f, AnchorRight = 0.5f, OffsetLeft = -200, OffsetRight = 200, OffsetTop = 6,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            LabelSettings = new LabelSettings { Font = UiTheme.Body, FontSize = 16, OutlineSize = 5, OutlineColor = UiTheme.Ink },
+            Visible = false,
+        };
+        fpsLayer.AddChild(_fps);
 
         _camera = new FollowCamera { Name = "Camera" };
         AddChild(_camera);
         _camera.Current = true;
+        _camera.AddChild(Toon.CreateOutlinePass());
         _camera.Snap(_menuTrack.SampleAt(0f).Position.ToGodot());
 
         _hud = new Hud { Name = "Hud", Visible = false };
         AddChild(_hud);
+        _hud.SetTrack(_menuTrack);
 
         _tuning = new TuningPanel { Name = "Tuning" };
         AddChild(_tuning);
@@ -97,7 +158,21 @@ public partial class Main : Node3D
         };
         _lobby.InviteRequested += () => _steamLobby?.InviteFriends();
 
+        Effects.Disabled = HasArg("--no-fx");
+        if (HasArg("--no-skids")) skids.ProcessMode = ProcessModeEnum.Disabled;
+        if (HasArg("--no-outline")) _camera.GetNode<Node3D>("OutlinePass").Visible = false;
+        if (HasArg("--no-shadows")) GetNode<DirectionalLight3D>("Sun").ShadowEnabled = false;
+        if (HasArg("--no-audio")) _audio.ProcessMode = ProcessModeEnum.Disabled;
+        if (HasArg("--no-vsync")) DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
         _screenshotDir = ArgValue("--screenshots");
+        if (float.TryParse(ArgValue("--screenshot-interval"), System.Globalization.CultureInfo.InvariantCulture, out float interval)) _screenshotInterval = Math.Max(0.05f, interval);
+        if (ArgValue("--dump-audio") is { } audioDir)
+        {
+            _audio.DumpTo(audioDir);
+            GetTree().Quit();
+            return;
+        }
+
         if (HasArg("--offline") || (_autopilot && !HasArg("--host") && ArgValue("--join") == null)) StartOffline();
         else if (HasArg("--host")) StartHost();
         else if (ArgValue("--join") is { } address) StartJoin(address);
@@ -114,7 +189,9 @@ public partial class Main : Node3D
         CarInput input = _autopilot && _session.LocalCar is { } car && _session.Track is { } track
             ? AutoPilot.Drive(car.State, track, car.TrackHint)
             : GameInput.Read();
+        if (_autopilot && HasArg("--autodrift") && MathF.Abs(input.Steer) > 0.5f) input = input with { Drift = true };
         _session.Tick(input, Input.IsActionJustPressed(GameInput.ResetCar));
+        RunCrashTest();
 
         if (_client is { Status: ClientStatus.Disconnected } client)
         {
@@ -133,9 +210,11 @@ public partial class Main : Node3D
             else if (_session.LocalCar == null) ToggleReady();
         }
 
-        if (_session.LocalCar is { } local && (local.State.Events & (CarEvents.WallHit | CarEvents.CarHit)) != 0 && local.State.ImpactSpeed > 4f)
+        if (_session.LocalCar is { } local)
         {
-            _camera.AddShake(local.State.ImpactSpeed / 25f);
+            CarEvents events = local.State.Events;
+            if ((events & (CarEvents.WallHit | CarEvents.CarHit)) != 0 && local.State.ImpactSpeed > 4f) _camera.AddShake(local.State.ImpactSpeed / 25f);
+            if ((events & (CarEvents.Spun | CarEvents.HeadOnCrash | CarEvents.WallSlam)) != 0) _camera.AddShake(0.8f);
         }
     }
 
@@ -149,7 +228,12 @@ public partial class Main : Node3D
         }
 
         if (Input.IsActionJustPressed(GameInput.ToggleTuning)) ToggleTuning();
+        if (Input.IsActionJustPressed(GameInput.ToggleMusic)) _audio.ToggleMusic();
+        if (Input.IsActionJustPressed(GameInput.ToggleFps)) _fps.Visible = !_fps.Visible;
+        UpdateFpsCounter((float)delta);
+        _audio.SetMusicForRace(_session?.LocalCar != null && _session.View?.Phase == RacePhase.Racing, (float)delta);
         SaveScreenshotIfDue((float)delta);
+        LogPerformance((float)delta);
 
         bool inRace = _session?.LocalCar != null && _session.View != null;
         _menu.Visible = _session == null;
@@ -163,7 +247,7 @@ public partial class Main : Node3D
         else
         {
             if (_lobby.Visible && _client != null) _lobby.UpdateFrom(_client, HostInfo(), _steamLobby?.RoomCode, _server != null && _steamLobby?.CurrentLobby != null);
-            DriftMenuCamera((float)delta);
+            ShowcaseCamera((float)delta);
         }
     }
 
@@ -181,35 +265,201 @@ public partial class Main : Node3D
         IRaceSession session = _session!;
         RaceCar local = session.LocalCar!;
 
-        if (_visuals.Sync(session)) _camera.Snap(local.State.Position.ToGodot());
+        _showcase.Clear();
+        if (_visuals.Sync(session))
+        {
+            _camera.Snap(local.State.Position.ToGodot());
+            _podiumShown = false;
+            _localFinishedShown = false;
+            _lastLaps = 0;
+        }
 
+        _audio.SyncCars(_visuals.Visuals, _visuals.VisualOf(local));
+        _audio.UpdateCars(delta);
+        PlayRaceCues(session.View!, local);
+
+        IRaceView view = session.View!;
+        bool finished = view.Phase == RacePhase.Finished;
         float alpha = (float)Engine.GetPhysicsInterpolationFraction();
-        _visuals.UpdateCars(session, alpha, delta);
-        _camera.Follow(_visuals.PositionOf(local), local.State.Velocity.ToGodot(), delta);
-        _hud.UpdateFrom(session.View!, local, session.RematchHint);
+        _visuals.UpdateCars(session, alpha, delta, finished ? view.Standings() : null);
+
+        if (local.Finished && !_localFinishedShown)
+        {
+            _localFinishedShown = true;
+            _audio.Finish();
+            _audio.Cheer();
+            _effects.Confetti(_visuals.PositionOf(local) + new Vector3(0, 1f, 0), 120);
+        }
+
+        if (finished)
+        {
+            if (!_podiumShown)
+            {
+                _podiumShown = true;
+                _audio.Cheer();
+                _effects.Confetti(Playroom.PodiumCenter + new Vector3(-6, 0, -3));
+                _effects.Confetti(Playroom.PodiumCenter + new Vector3(6, 0, -3));
+            }
+
+            _camera.Frame(Playroom.PodiumCenter + new Vector3(5f, 2.5f, 0), new Vector3(0, 10, 22), delta);
+            _speedLines.SetTarget(0f, delta);
+        }
+        else if (view.Phase == RacePhase.Countdown && view.CountdownRemaining > 3f && session.Track is { } track)
+        {
+            // Intro: glide backwards along the track towards the grid, high up.
+            float t = (view.CountdownRemaining - 3f) / 2f;
+            (System.Numerics.Vector2 p, _) = track.SampleAt(track.Length - 8f + 150f * t);
+            _camera.Frame(p.ToGodot(), new Vector3(0, 34, 26), delta, 3f);
+            _speedLines.SetTarget(0f, delta);
+        }
+        else
+        {
+            _podiumShown = false;
+            bool boosting = _visuals.VisualOf(local)?.Boosting == true;
+            _camera.Follow(_visuals.PositionOf(local), local.State.Velocity.ToGodot(), delta, boosting ? 0.12f : 0f);
+            _speedLines.SetTarget(boosting ? 1f : 0f, delta);
+        }
+        _hud.UpdateFrom(session.View!, local, session.RematchHint, session);
+        UpdateStartLights(session.View!);
+    }
+
+    /// <summary>Countdown beeps, the start signal and the lap chime.</summary>
+    private void PlayRaceCues(IRaceView view, RaceCar local)
+    {
+        if (view.Phase == RacePhase.Countdown)
+        {
+            int number = Mathf.CeilToInt(view.CountdownRemaining);
+            if (number <= 3 && number >= 1 && number != _lastCountdownNumber) _audio.CountdownBeep();
+            _lastCountdownNumber = number;
+        }
+        else if (view.Phase == RacePhase.Racing && _lastPhase == RacePhase.Countdown)
+        {
+            _audio.Go();
+            _lastCountdownNumber = -1;
+        }
+
+        _lastPhase = view.Phase;
+
+        int laps = local.Laps.LapsCompleted;
+        if (laps > _lastLaps && !local.Finished) _audio.Lap();
+        _lastLaps = laps;
+    }
+
+    private void UpdateStartLights(IRaceView view)
+    {
+        switch (view.Phase)
+        {
+            case RacePhase.Countdown:
+                float left = view.CountdownRemaining;
+                _playroom.SetStartLights(left <= 3f ? Math.Clamp(4 - Mathf.CeilToInt(left), 0, 3) : 0, false);
+                break;
+            case RacePhase.Racing when view.PhaseTime < 2f:
+                _playroom.SetStartLights(0, true);
+                break;
+            default:
+                _playroom.SetStartLights(0, false);
+                break;
+        }
+    }
+
+    /// <summary>Test aid (<c>--crash-test</c>): a second after the start, a bot T-bones the player's car.</summary>
+    private void RunCrashTest()
+    {
+        if (_crashTestDone || !HasArg("--crash-test") || _session is not OfflineSession offline) return;
+        if (offline.View.Phase != RacePhase.Racing || offline.View.PhaseTime < 1.5f) return;
+
+        _crashTestDone = true;
+        RaceCar target = offline.LocalCar;
+        RaceCar bot = offline.Cars[1];
+        System.Numerics.Vector2 right = target.State.Right;
+        bot.State.Position = target.State.Position + right * 5.5f + target.State.Velocity * 0.1f;
+        bot.State.Velocity = target.State.Velocity - right * 20f;
+        bot.State.Heading = MathF.Atan2(-right.Y, -right.X);
+        bot.PreviousState = bot.State;
+    }
+
+    private float _perfTimer;
+
+    /// <summary>F3: frames per second and the slowest frame in the last second, to spot stutter.</summary>
+    private void UpdateFpsCounter(float delta)
+    {
+        _fpsTimer += delta;
+        _fpsFrames++;
+        _fpsWorst = Math.Max(_fpsWorst, delta);
+        if (_fpsTimer < 1f) return;
+        string net = _client is { } c && _server == null ? "  ·  online" : "";
+        _fps.Text = $"{_fpsFrames} FPS  ·  tregeste bilde {_fpsWorst * 1000:0.0} ms{net}";
+        _fps.LabelSettings.FontColor = _fpsWorst > 0.034f ? new Color(1f, 0.45f, 0.35f) : Colors.White;
+        _fpsTimer = 0f;
+        _fpsFrames = 0;
+        _fpsWorst = 0f;
+    }
+    private float _worstFrame;
+    private int _frames;
+    private int _gcCount;
+    private TimeSpan _gcPause;
+    private long _allocated;
+    private readonly List<string> _perfLines = [];
+
+    /// <summary>Test aid (<c>--perf</c>): prints frame rate and where the time goes, once a second.</summary>
+    private void LogPerformance(float delta)
+    {
+        if (!HasArg("--perf")) return;
+        _perfTimer += delta;
+        _worstFrame = Math.Max(_worstFrame, delta);
+        _frames++;
+        if (_perfTimer < 1f) return;
+        _perfTimer = 0f;
+        TimeSpan pause = GC.GetTotalPauseDuration();
+        _perfLines.Add($"frames {_frames} worst {_worstFrame * 1000:0.0}ms gc {(pause - _gcPause).TotalMilliseconds:0.0}ms");
+        if (_perfLines.Count >= 10)
+        {
+            // Printing is slow on Windows consoles, so print rarely to keep it out of the measurements.
+            GD.Print("[perf] " + string.Join(" | ", _perfLines));
+            _perfLines.Clear();
+        }
+        _gcCount = GC.CollectionCount(0);
+        _gcPause = pause;
+        _allocated = GC.GetTotalAllocatedBytes();
+        _worstFrame = 0f;
+        _frames = 0;
     }
 
     private void SaveScreenshotIfDue(float delta)
     {
         if (_screenshotDir == null) return;
         _screenshotTimer += delta;
-        if (_screenshotTimer < 3f) return;
+        if (_screenshotTimer < _screenshotInterval) return;
         _screenshotTimer = 0f;
         GetViewport().GetTexture().GetImage().SavePng(Path.Combine(_screenshotDir, $"shot_{_screenshotIndex++:000}.png"));
     }
 
-    private void DriftMenuCamera(float delta)
+    /// <summary>Menu and lobby: the camera frames the podium, where your car (or everyone's) is on show.</summary>
+    private void ShowcaseCamera(float delta)
     {
         _visuals.Clear();
-        _menuCameraDistance += 14f * delta;
-        (System.Numerics.Vector2 position, System.Numerics.Vector2 tangent) = _menuTrack.SampleAt(_menuCameraDistance);
-        _camera.Follow(position.ToGodot(), (tangent * 14f).ToGodot(), delta);
+        _audio.StopCars();
+        _speedLines.SetTarget(0f, delta);
+        _playroom.SetStartLights(0, false);
+
+        if (_client != null && _client.Players.Count > 0)
+        {
+            _showcase.ShowLobby(_client.Players.Select(p => (p.Name, (int)p.Color, p.Ready)).ToList(), delta);
+            _camera.Frame(Playroom.PodiumCenter + new Vector3(8f, 2f, 3f), new Vector3(0, 9, 19), delta);
+        }
+        else
+        {
+            string name = _menu.PlayerName.Length > 0 ? _menu.PlayerName : PlayerName();
+            _showcase.ShowMenuCar(name, delta);
+            _camera.Frame(Playroom.PodiumCenter + new Vector3(5.5f, 3f, 0), new Vector3(0, 7, 17), delta);
+        }
     }
 
     private void StartOffline()
     {
         RememberName();
-        _session = new OfflineSession(PlayerName(), _tuningParams);
+        int laps = int.TryParse(ArgValue("--laps"), out int l) ? Math.Clamp(l, 1, 20) : 3;
+        _session = new OfflineSession(PlayerName(), _tuningParams, laps);
     }
 
     /// <summary>
@@ -448,23 +698,28 @@ public partial class Main : Node3D
         Environment = new Godot.Environment
         {
             BackgroundMode = Godot.Environment.BGMode.Color,
-            BackgroundColor = new Color(0.55f, 0.75f, 0.95f),
+            BackgroundColor = new Color(0.96f, 0.88f, 0.76f),
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
-            AmbientLightColor = new Color(0.75f, 0.8f, 0.95f),
-            AmbientLightEnergy = 0.35f,
-            TonemapMode = Godot.Environment.ToneMapper.Filmic,
-            SsaoEnabled = true,
+            AmbientLightColor = new Color(0.72f, 0.76f, 0.95f),
+            AmbientLightEnergy = 0.42f,
+            TonemapMode = Godot.Environment.ToneMapper.Linear,
+            SsaoEnabled = false,
             GlowEnabled = true,
-            GlowIntensity = 0.6f,
+            GlowIntensity = 0.5f,
+            GlowHdrThreshold = 1.4f,
         },
     };
 
     private static DirectionalLight3D CreateSun() => new()
     {
         Name = "Sun",
-        RotationDegrees = new Vector3(-55, -35, 0),
-        LightEnergy = 1.1f,
+        RotationDegrees = new Vector3(-58, -32, 0),
+        LightColor = new Color(1f, 0.95f, 0.86f),
+        LightEnergy = 0.78f,
         ShadowEnabled = true,
-        DirectionalShadowMaxDistance = 140f,
+        ShadowBias = 0.06f,
+        ShadowNormalBias = 1.2f,
+        DirectionalShadowMode = DirectionalLight3D.ShadowMode.Orthogonal,
+        DirectionalShadowMaxDistance = 90f,
     };
 }

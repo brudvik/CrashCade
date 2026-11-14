@@ -1,0 +1,282 @@
+using CrashCade.Sim;
+using Godot;
+
+namespace CrashCade.Game;
+
+/// <summary>One-off effects in the world: comic-book shouts, spark bursts and confetti.</summary>
+public partial class Effects : Node3D
+{
+    private static readonly string[] SmallHits = ["BONK!", "DUNK!", "PLOPP!", "BOING!", "KLONK!"];
+    private static readonly string[] BigHits = ["KRASJ!", "PANG!", "KABOOM!", "SMELL!", "BRAK!"];
+
+    private static string[] WordsFor(HitKind kind, float strength) => kind switch
+    {
+        HitKind.Bump => ["DULT!", "PUFF!", "DUNK!"],
+        HitKind.RearPush => ["DYTT!", "PUFF!"],
+        HitKind.Spin => ["SNURR!", "WHIIII!", "RUNDT!"],
+        HitKind.Pit => ["PIT!", "SNURR!"],
+        HitKind.HeadOn => ["KABOOM!", "KRASJ!", "BRAK!"],
+        HitKind.WallSlam => ["BANG!", "AU!", "KLONK!"],
+        _ => strength > 9f ? BigHits : SmallHits,
+    };
+    private static readonly Color[] ShoutColors =
+    [
+        new(1f, 0.85f, 0.2f),
+        new(1f, 0.5f, 0.2f),
+        new(1f, 0.3f, 0.35f),
+        new(0.4f, 0.9f, 1f),
+        new(0.6f, 1f, 0.4f),
+    ];
+
+    private readonly Random _rng = new();
+
+    /// <summary>A comic shout that pops up where something hit, bigger for harder hits.</summary>
+    public static bool Disabled;
+
+    public void Shout(Vector3 position, float strength, HitKind kind = HitKind.None)
+    {
+        if (Disabled) return;
+        string[] words = WordsFor(kind, strength);
+        if (kind is HitKind.Spin or HitKind.Pit or HitKind.HeadOn) strength = Mathf.Max(strength, 12f);
+        float size = Mathf.Lerp(0.9f, 1.6f, Mathf.Clamp((strength - 3f) / 12f, 0f, 1f));
+        var label = new Label3D
+        {
+            Text = words[_rng.Next(words.Length)],
+            Font = UiTheme.Comic,
+            FontSize = 128,
+            OutlineSize = 28,
+            PixelSize = 0.02f,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            Modulate = ShoutColors[_rng.Next(ShoutColors.Length)],
+            OutlineModulate = UiTheme.Ink,
+            Position = position + new Vector3(_rng.NextSingle() - 0.5f, 0.5f, _rng.NextSingle() - 0.5f),
+            Scale = Vector3.One * 0.2f,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        AddChild(label);
+
+        Tween tween = label.CreateTween();
+        tween.TweenProperty(label, "scale", Vector3.One * size * 1.25f, 0.1f).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(label, "scale", Vector3.One * size, 0.12f);
+        tween.Parallel().TweenProperty(label, "position", label.Position + new Vector3(0, 2.5f, 0), 0.75f).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(label, "modulate:a", 0f, 0.25f);
+        tween.Parallel().TweenProperty(label, "outline_modulate:a", 0f, 0.25f);
+        tween.TweenCallback(Callable.From(label.QueueFree));
+
+        Sparks(position - new Vector3(0, 0.8f, 0), strength);
+    }
+
+    public void Sparks(Vector3 position, float strength)
+    {
+        var sparks = Burst(position, (int)Mathf.Clamp(strength * 3f, 10f, 50f), 0.45f, new Color(1f, 0.85f, 0.3f), 0.08f, 0.18f, glow: true);
+        sparks.Spread = 180f;
+        sparks.InitialVelocityMin = 4f;
+        sparks.InitialVelocityMax = 9f;
+        sparks.Gravity = new Vector3(0, -14f, 0);
+    }
+
+    /// <summary>A shower of colourful confetti.</summary>
+    public void Confetti(Vector3 position, int amount = 160)
+    {
+        var confetti = Burst(position, amount, 3.5f, Colors.White, 0.25f, 0.45f, glow: false);
+        confetti.Direction = Vector3.Up;
+        confetti.Spread = 55f;
+        confetti.InitialVelocityMin = 9f;
+        confetti.InitialVelocityMax = 16f;
+        confetti.Gravity = new Vector3(0, -7f, 0);
+        confetti.DampingMin = 2f;
+        confetti.DampingMax = 4f;
+        confetti.AngularVelocityMin = -360f;
+        confetti.AngularVelocityMax = 360f;
+        var colors = new Gradient();
+        colors.Offsets = [0f, 0.2f, 0.4f, 0.6f, 0.8f, 1f];
+        colors.Colors = [ShoutColors[0], ShoutColors[1], ShoutColors[2], ShoutColors[3], ShoutColors[4], new Color(0.8f, 0.5f, 1f)];
+        confetti.ColorInitialRamp = colors;
+    }
+
+    private CpuParticles3D Burst(Vector3 position, int amount, float lifetime, Color color, float minScale, float maxScale, bool glow)
+    {
+        var material = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            BillboardMode = glow ? BaseMaterial3D.BillboardModeEnum.Particles : BaseMaterial3D.BillboardModeEnum.Disabled,
+            VertexColorUseAsAlbedo = true,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            EmissionEnabled = glow,
+            Emission = color,
+            EmissionEnergyMultiplier = glow ? 2.5f : 0f,
+        };
+
+        var particles = new CpuParticles3D
+        {
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Position = position,
+            Amount = amount,
+            Lifetime = lifetime,
+            OneShot = true,
+            Explosiveness = 1f,
+            LocalCoords = false,
+            Mesh = new QuadMesh { Size = glow ? Vector2.One : new Vector2(1f, 0.6f), Material = material },
+            Color = color,
+            ScaleAmountMin = minScale,
+            ScaleAmountMax = maxScale,
+            Emitting = true,
+        };
+        AddChild(particles);
+        particles.Finished += particles.QueueFree;
+        return particles;
+    }
+}
+
+/// <summary>Dark tyre marks left on the road while cars slide; they fade away after a while.</summary>
+public partial class SkidMarks : MeshInstance3D
+{
+    private const int MaxSegments = 1600;
+    private const float Lifetime = 9f;
+    private const float Width = 0.32f;
+
+    private readonly ArrayMesh _mesh = new();
+    private Vector3[] _vertices = [];
+    private Color[] _colors = [];
+    private readonly List<(Vector3 A, Vector3 B, Vector3 Side, float Born)> _segments = [];
+    private readonly Dictionary<(object Car, int Wheel), Vector3> _last = [];
+    private float _time;
+
+    public override void _Ready()
+    {
+        Mesh = _mesh;
+        CastShadow = ShadowCastingSetting.Off;
+        MaterialOverride = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            VertexColorUseAsAlbedo = true,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        };
+    }
+
+    /// <summary>Call every frame per car with its rear wheel positions and whether it is sliding.</summary>
+    public void Track(object car, Vector3 leftWheel, Vector3 rightWheel, bool skidding)
+    {
+        Add(car, 0, leftWheel, skidding);
+        Add(car, 1, rightWheel, skidding);
+    }
+
+    public void Clear()
+    {
+        _segments.Clear();
+        _last.Clear();
+    }
+
+    public override void _Process(double delta) => Rebuild(delta);
+
+    private void Rebuild(double delta)
+    {
+        _time += (float)delta;
+        _segments.RemoveAll(s => _time - s.Born > Lifetime);
+        if (_segments.Count > MaxSegments) _segments.RemoveRange(0, _segments.Count - MaxSegments);
+
+        _mesh.ClearSurfaces();
+        if (_segments.Count == 0) return;
+
+        int count = _segments.Count * 6;
+        if (_vertices.Length != count)
+        {
+            _vertices = new Vector3[count];
+            _colors = new Color[count];
+        }
+
+        int k = 0;
+        foreach ((Vector3 a, Vector3 b, Vector3 side, float born) in _segments)
+        {
+            float alpha = 0.55f * Mathf.Clamp(1f - (_time - born) / Lifetime, 0f, 1f);
+            var color = new Color(0.08f, 0.07f, 0.1f, alpha);
+            Vector3 a0 = a - side, a1 = a + side, b0 = b - side, b1 = b + side;
+            _vertices[k] = a0; _vertices[k + 1] = a1; _vertices[k + 2] = b1;
+            _vertices[k + 3] = a0; _vertices[k + 4] = b1; _vertices[k + 5] = b0;
+            for (int i = 0; i < 6; i++) _colors[k + i] = color;
+            k += 6;
+        }
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Godot.Mesh.ArrayType.Max);
+        arrays[(int)Godot.Mesh.ArrayType.Vertex] = _vertices;
+        arrays[(int)Godot.Mesh.ArrayType.Color] = _colors;
+        _mesh.AddSurfaceFromArrays(Godot.Mesh.PrimitiveType.Triangles, arrays);
+        _mesh.SurfaceSetMaterial(0, MaterialOverride);
+    }
+
+    private void Add(object car, int wheel, Vector3 position, bool skidding)
+    {
+        position.Y = 0.07f;
+        if (!skidding)
+        {
+            _last.Remove((car, wheel));
+            return;
+        }
+
+        if (!_last.TryGetValue((car, wheel), out Vector3 previous))
+        {
+            _last[(car, wheel)] = position;
+            return;
+        }
+
+        if (previous.DistanceSquaredTo(position) < 0.35f * 0.35f) return;
+        if (previous.DistanceSquaredTo(position) > 9f)
+        {
+            _last[(car, wheel)] = position; // teleported (reset/respawn): don't draw a streak
+            return;
+        }
+
+        Vector3 dir = (position - previous).Normalized();
+        Vector3 side = dir.Cross(Vector3.Up) * (Width / 2f);
+        _segments.Add((previous, position, side, _time));
+        _last[(car, wheel)] = position;
+    }
+}
+
+/// <summary>Streaks rushing out from the centre of the screen while boosting.</summary>
+public partial class SpeedLines : CanvasLayer
+{
+    private ShaderMaterial _material = null!;
+    private float _intensity;
+
+    public override void _Ready()
+    {
+        Layer = 1;
+        _material = new ShaderMaterial { Shader = new Shader { Code = Code } };
+        AddChild(new ColorRect
+        {
+            AnchorRight = 1,
+            AnchorBottom = 1,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Material = _material,
+        });
+    }
+
+    public void SetTarget(float target, float delta)
+    {
+        _intensity = Mathf.Lerp(_intensity, target, 1f - Mathf.Exp(-8f * delta));
+        _material.SetShaderParameter("intensity", _intensity);
+        Visible = _intensity > 0.01f;
+    }
+
+    private const string Code = """
+        shader_type canvas_item;
+        uniform float intensity = 0.0;
+
+        float hash(float n) { return fract(sin(n) * 43758.5453); }
+
+        void fragment() {
+            vec2 uv = UV - 0.5;
+            uv.x *= SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
+            float angle = atan(uv.y, uv.x);
+            float r = length(uv);
+            float segment = floor((angle + 3.14159) / 6.28318 * 110.0);
+            float h = hash(segment * 1.7 + floor(TIME * 14.0) * 3.1);
+            float line = step(0.8, h) * smoothstep(0.22, 0.62, r);
+            COLOR = vec4(1.0, 1.0, 1.0, line * intensity * 0.55);
+        }
+        """;
+}

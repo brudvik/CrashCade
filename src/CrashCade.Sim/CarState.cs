@@ -14,6 +14,80 @@ public enum CarEvents
     WallHit = 1 << 2,
     CarHit = 1 << 3,
     LapCompleted = 1 << 4,
+    Spun = 1 << 5,
+    Rammed = 1 << 6,
+    HeadOnCrash = 1 << 7,
+    WallSlam = 1 << 8,
+}
+
+/// <summary>What kind of knock a car took, from its own point of view.</summary>
+public enum HitKind : byte
+{
+    None = 0,
+
+    /// <summary>Nudged from the side: a short skid.</summary>
+    Bump = 1,
+
+    /// <summary>Pushed from behind: a little wobble.</summary>
+    RearPush = 2,
+
+    /// <summary>Hit hard and square in the side: spins.</summary>
+    Spin = 3,
+
+    /// <summary>Hit at an angle on a rear corner: spins round (the PIT manoeuvre).</summary>
+    Pit = 4,
+
+    /// <summary>Front to front: both lose most of their speed.</summary>
+    HeadOn = 5,
+
+    /// <summary>Drove straight into a wall.</summary>
+    WallSlam = 6,
+}
+
+/// <summary>One car knocked another. Recorded from the victim's side, for stats and awards.</summary>
+public readonly record struct HitRecord(int AttackerId, int VictimId, HitKind Kind);
+
+/// <summary>
+/// What a knock does to the victim, worked out by the attacker. On a network the attacker's game sends this
+/// to the victim's game, because only the attacker sees the victim as it was just before the hit.
+/// </summary>
+public readonly record struct HitEffect(
+    int AttackerId,
+    int VictimId,
+    HitKind Kind,
+    Vector2 VelocityChange,
+    float SkidTime,
+    float SpinTime,
+    float SpinRate,
+    float DizzyTime)
+{
+    public HitRecord Record => new(AttackerId, VictimId, Kind);
+
+    /// <summary>Applies the knock to the victim's own car. Head-ons are detected by both cars themselves.</summary>
+    public void ApplyTo(ref CarState s)
+    {
+        if (Kind == HitKind.HeadOn) return;
+
+        s.Velocity += VelocityChange;
+        s.SkidTime = MathF.Max(s.SkidTime, SkidTime);
+        s.DizzyTime = MathF.Max(s.DizzyTime, DizzyTime);
+        s.LastHit = Kind;
+
+        if (SpinTime > 0f && s.ProtectedTime <= 0f)
+        {
+            s.SpinTime = SpinTime;
+            s.SpinRate = SpinRate;
+            s.Drifting = false;
+            s.DriftDirection = 0;
+            s.DriftTime = 0f;
+            s.Events |= CarEvents.Spun;
+        }
+        else
+        {
+            s.SpinRate += Math.Clamp(SpinRate, -3f, 3f);
+            s.SkidTime = MathF.Max(s.SkidTime, SpinTime > 0f ? 0.4f : 0f);
+        }
+    }
 }
 
 /// <summary>
@@ -35,6 +109,24 @@ public struct CarState
 
     /// <summary>Distance along the track centreline, updated by <see cref="TrackCollision"/>.</summary>
     public float TrackDistance;
+
+    /// <summary>Spun out: no steering, little grip, rotating at <see cref="SpinRate"/>.</summary>
+    public float SpinTime;
+
+    /// <summary>Extra rotation from knocks (rad/s). Large during a spin, a small wobble after a bump.</summary>
+    public float SpinRate;
+
+    /// <summary>Reduced grip after a bump: the car slides.</summary>
+    public float SkidTime;
+
+    /// <summary>Can't be spun again for a moment after a spin.</summary>
+    public float ProtectedTime;
+
+    /// <summary>Seeing stars (visual): after spins, head-ons and wall slams.</summary>
+    public float DizzyTime;
+
+    /// <summary>The most recent knock this car took.</summary>
+    public HitKind LastHit;
 
     /// <summary>Things that happened during the last tick (for effects and sound). Cleared every tick.</summary>
     public CarEvents Events;

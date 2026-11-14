@@ -1,0 +1,273 @@
+using Godot;
+
+namespace CrashCade.Game;
+
+/// <summary>
+/// All audio: music, one-shot effects and a synthesised engine + tyre squeal per car.
+/// Uses two buses ("Music" and "Sfx") so music can be muted on its own.
+/// </summary>
+public partial class GameAudio : Node
+{
+    private const string MusicBus = "Music";
+    private const string SfxBus = "Sfx";
+
+    private readonly Dictionary<CarVisual, CarSound> _cars = [];
+    private readonly List<AudioStreamPlayer3D> _pool3D = [];
+    private readonly List<AudioStreamPlayer> _pool2D = [];
+    private readonly Random _rng = new();
+
+    private AudioStreamWav _bonk = null!, _boing = null!, _crash = null!, _whoosh = null!, _skid = null!;
+    private AudioStreamWav _click = null!, _ding = null!, _fanfare = null!, _cheer = null!, _beep = null!, _go = null!;
+    private AudioStreamPlayer _music = null!;
+    private bool _musicMuted;
+    private float _musicVolume = -13f;
+
+    public static GameAudio? Instance { get; private set; }
+
+    public bool MusicMuted => _musicMuted;
+
+    public override void _Ready()
+    {
+        Instance = this;
+        EnsureBus(MusicBus);
+        EnsureBus(SfxBus);
+
+        _bonk = Synth.ToWav(Synth.Bonk());
+        _boing = Synth.ToWav(Synth.Boing());
+        _crash = Synth.ToWav(Synth.Crash());
+        _whoosh = Synth.ToWav(Synth.Whoosh());
+        _skid = Synth.ToWav(Synth.SkidLoop(), loop: true);
+        _click = Synth.ToWav(Synth.Click());
+        _ding = Synth.ToWav(Synth.Ding());
+        _fanfare = Synth.ToWav(Synth.Fanfare());
+        _cheer = Synth.ToWav(Synth.Cheer());
+        _beep = Synth.ToWav(Synth.Beep(587f, 0.18f));
+        _go = Synth.ToWav(Synth.Go());
+
+        _music = new AudioStreamPlayer { Stream = Synth.ToWav(Synth.Music(), loop: true), Bus = MusicBus, VolumeDb = _musicVolume };
+        AddChild(_music);
+        _music.Play();
+    }
+
+    public override void _ExitTree()
+    {
+        if (Instance == this) Instance = null;
+    }
+
+    /// <summary>Writes every synthesised sound to WAV files, for listening to them outside the game.</summary>
+    public void DumpTo(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        var sounds = new Dictionary<string, AudioStreamWav>
+        {
+            ["bonk"] = _bonk, ["boing"] = _boing, ["crash"] = _crash, ["whoosh"] = _whoosh, ["skid"] = _skid,
+            ["click"] = _click, ["ding"] = _ding, ["fanfare"] = _fanfare, ["cheer"] = _cheer, ["beep"] = _beep, ["go"] = _go,
+            ["music"] = (AudioStreamWav)_music.Stream,
+        };
+        foreach ((string name, AudioStreamWav wav) in sounds) wav.SaveToWav(Path.Combine(directory, name + ".wav"));
+    }
+
+    public void ToggleMusic()
+    {
+        _musicMuted = !_musicMuted;
+        AudioServer.SetBusMute(AudioServer.GetBusIndex(MusicBus), _musicMuted);
+    }
+
+    /// <summary>Quieter music during races, a bit louder in menus.</summary>
+    public void SetMusicForRace(bool racing, float delta)
+    {
+        float target = racing ? -18f : -12f;
+        _musicVolume = Mathf.Lerp(_musicVolume, target, 1f - Mathf.Exp(-2f * delta));
+        _music.VolumeDb = _musicVolume;
+    }
+
+    public void Click() => Play2D(_click, -6f, 1f + (_rng.NextSingle() - 0.5f) * 0.1f);
+    public void CountdownBeep() => Play2D(_beep, -4f);
+    public void Go() => Play2D(_go, -2f);
+    public void Lap() => Play2D(_ding, -4f);
+    public void Finish() => Play2D(_fanfare, -3f);
+    public void Cheer() => Play2D(_cheer, -5f, 0.95f + _rng.NextSingle() * 0.1f);
+
+    public void Impact(Vector3 position, float strength, CrashCade.Sim.HitKind kind)
+    {
+        float pitch = 0.9f + _rng.NextSingle() * 0.25f;
+        float volume = Mathf.Lerp(-10f, 0f, Mathf.Clamp(strength / 15f, 0f, 1f));
+        switch (kind)
+        {
+            case CrashCade.Sim.HitKind.Spin:
+            case CrashCade.Sim.HitKind.Pit:
+                PlayAt(_boing, position, -1f, 0.8f + _rng.NextSingle() * 0.2f);
+                PlayAt(_whoosh, position, -4f, 1.3f);
+                break;
+            case CrashCade.Sim.HitKind.HeadOn:
+            case CrashCade.Sim.HitKind.WallSlam:
+                PlayAt(_crash, position, 0f, pitch * 0.9f);
+                break;
+            case CrashCade.Sim.HitKind.Bump:
+            case CrashCade.Sim.HitKind.RearPush:
+                PlayAt(_bonk, position, -5f, pitch);
+                break;
+            default:
+                PlayAt(strength > 9f ? _crash : _rng.NextSingle() < 0.5f ? _bonk : _boing, position, volume, pitch);
+                break;
+        }
+    }
+
+    public void Boost(Vector3 position) => PlayAt(_whoosh, position, -2f, 0.95f + _rng.NextSingle() * 0.1f);
+
+    /// <summary>Gives every car on screen its own engine and squeal; the local car is heard without distance falloff.</summary>
+    public void SyncCars(IReadOnlyList<CarVisual> visuals, CarVisual? local)
+    {
+        foreach (CarVisual gone in _cars.Keys.Where(v => !visuals.Contains(v)).ToList())
+        {
+            _cars[gone].Dispose();
+            _cars.Remove(gone);
+        }
+
+        foreach (CarVisual visual in visuals)
+        {
+            if (!_cars.ContainsKey(visual)) _cars[visual] = new CarSound(visual, visual == local, _skid, SfxBus);
+        }
+    }
+
+    public void UpdateCars(float delta)
+    {
+        foreach (CarSound sound in _cars.Values) sound.Update(delta);
+    }
+
+    public void StopCars() => SyncCars([], null);
+
+    private void PlayAt(AudioStream stream, Vector3 position, float volumeDb, float pitch = 1f)
+    {
+        AudioStreamPlayer3D player = _pool3D.FirstOrDefault(p => !p.Playing) ?? NewPlayer3D();
+        player.Stream = stream;
+        player.GlobalPosition = position;
+        player.VolumeDb = volumeDb;
+        player.PitchScale = pitch;
+        player.Play();
+    }
+
+    private void Play2D(AudioStream stream, float volumeDb, float pitch = 1f)
+    {
+        AudioStreamPlayer player = _pool2D.FirstOrDefault(p => !p.Playing) ?? NewPlayer2D();
+        player.Stream = stream;
+        player.VolumeDb = volumeDb;
+        player.PitchScale = pitch;
+        player.Play();
+    }
+
+    private AudioStreamPlayer3D NewPlayer3D()
+    {
+        var player = new AudioStreamPlayer3D { Bus = SfxBus, UnitSize = 25f, MaxDistance = 150f };
+        AddChild(player);
+        _pool3D.Add(player);
+        return player;
+    }
+
+    private AudioStreamPlayer NewPlayer2D()
+    {
+        var player = new AudioStreamPlayer { Bus = SfxBus };
+        AddChild(player);
+        _pool2D.Add(player);
+        return player;
+    }
+
+    private static void EnsureBus(string name)
+    {
+        if (AudioServer.GetBusIndex(name) >= 0) return;
+        AudioServer.AddBus();
+        int index = AudioServer.BusCount - 1;
+        AudioServer.SetBusName(index, name);
+        AudioServer.SetBusSend(index, "Master");
+    }
+
+    /// <summary>A car's engine (synthesised live, pitch follows speed) and its tyre squeal.</summary>
+    private sealed class CarSound : IDisposable
+    {
+        private const int MixRate = 22050;
+
+        private readonly CarVisual _car;
+        private readonly AudioStreamPlayer3D _engine;
+        private readonly AudioStreamPlayer3D _squeal;
+        private readonly Random _rng = new();
+        private float _frequency = 55f;
+        private float _phase, _phase2, _lowPass;
+        private float _squealVolume = -60f;
+
+        public CarSound(CarVisual car, bool local, AudioStream skid, string bus)
+        {
+            _car = car;
+            var model = local ? AudioStreamPlayer3D.AttenuationModelEnum.Disabled : AudioStreamPlayer3D.AttenuationModelEnum.InverseDistance;
+            _engine = new AudioStreamPlayer3D
+            {
+                Stream = new AudioStreamGenerator { MixRate = MixRate, BufferLength = 0.12f },
+                Bus = bus,
+                AttenuationModel = model,
+                UnitSize = 20f,
+                MaxDistance = 140f,
+                VolumeDb = local ? -9f : -6f,
+            };
+            _squeal = new AudioStreamPlayer3D
+            {
+                Stream = skid,
+                Bus = bus,
+                AttenuationModel = model,
+                UnitSize = 20f,
+                MaxDistance = 140f,
+                VolumeDb = -60f,
+            };
+            car.AddChild(_engine);
+            car.AddChild(_squeal);
+            _engine.Play();
+        }
+
+        public void Update(float delta)
+        {
+            if (!IsInstanceValid(_car) || !IsInstanceValid(_engine)) return;
+            float target = (55f + _car.Speed * 3.2f) * (_car.Boosting ? 1.18f : 1f);
+            _frequency = Mathf.Lerp(_frequency, target, 1f - Mathf.Exp(-8f * delta));
+            FillEngine();
+
+            float squealTarget = _car.Skidding && _car.Speed > 6f ? -10f : -60f;
+            _squealVolume = Mathf.Lerp(_squealVolume, squealTarget, 1f - Mathf.Exp(-10f * delta));
+            _squeal.VolumeDb = _squealVolume;
+            _squeal.PitchScale = 0.9f + _car.Speed / 120f;
+            if (_squealVolume > -50f && !_squeal.Playing) _squeal.Play();
+            else if (_squealVolume <= -55f && _squeal.Playing) _squeal.Stop();
+        }
+
+        private void FillEngine()
+        {
+            if (_engine.GetStreamPlayback() is not AudioStreamGeneratorPlayback playback) return;
+            int frames = playback.GetFramesAvailable();
+            if (frames <= 0) return;
+
+            float speedFactor = Mathf.Clamp(_car.Speed / 30f, 0f, 1.3f);
+            float cutoff = 0.08f + speedFactor * 0.22f;
+            float amplitude = 0.22f + speedFactor * 0.22f;
+            var buffer = new Vector2[frames];
+            for (int i = 0; i < frames; i++)
+            {
+                _phase += _frequency / MixRate;
+                _phase2 += _frequency * 0.5f / MixRate;
+                if (_phase > 1000f) _phase -= 1000f;
+                if (_phase2 > 1000f) _phase2 -= 1000f;
+                float saw = 2f * (_phase - MathF.Floor(_phase)) - 1f;
+                float sub = (_phase2 - MathF.Floor(_phase2)) < 0.5f ? 1f : -1f;
+                float buzz = 2f * (_phase * 2.01f - MathF.Floor(_phase * 2.01f)) - 1f;
+                float raw = saw * 0.45f + sub * 0.3f + buzz * 0.12f + (_rng.NextSingle() - 0.5f) * 0.06f;
+                _lowPass += (raw - _lowPass) * cutoff;
+                float v = _lowPass * amplitude;
+                buffer[i] = new Vector2(v, v);
+            }
+
+            playback.PushBuffer(buffer);
+        }
+
+        public void Dispose()
+        {
+            if (IsInstanceValid(_engine)) _engine.QueueFree();
+            if (IsInstanceValid(_squeal)) _squeal.QueueFree();
+        }
+    }
+}

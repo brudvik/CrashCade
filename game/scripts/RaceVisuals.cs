@@ -4,12 +4,33 @@ using Godot;
 
 namespace CrashCade.Game;
 
-/// <summary>Keeps one <see cref="CarVisual"/> per car in the current session and moves them every frame.</summary>
+/// <summary>
+/// Keeps one <see cref="CarVisual"/> per car in the current session and moves them every frame. Also drives
+/// what reacts to the cars: comic shouts on impacts, skid marks, cheering spectators, and the podium.
+/// </summary>
 public partial class RaceVisuals : Node3D
 {
     private readonly List<CarVisual> _visuals = [];
     private IRaceSession? _session;
     private int _generation = -1;
+    private Effects _effects = null!;
+    private SkidMarks _skids = null!;
+    private Playroom _playroom = null!;
+
+    /// <summary>Any car took a knock (position, strength, kind). Used for sound.</summary>
+    public event Action<Vector3, float, HitKind>? Impact;
+
+    /// <summary>A car started boosting. Used for sound and camera.</summary>
+    public event Action<CarVisual>? BoostStarted;
+
+    public IReadOnlyList<CarVisual> Visuals => _visuals;
+
+    public void Setup(Effects effects, SkidMarks skids, Playroom playroom)
+    {
+        _effects = effects;
+        _skids = skids;
+        _playroom = playroom;
+    }
 
     /// <summary>Rebuilds the car models when the session or its set of cars changed. Returns true if it did.</summary>
     public bool Sync(IRaceSession session)
@@ -23,6 +44,12 @@ public partial class RaceVisuals : Node3D
         {
             var visual = new CarVisual { Name = $"Car{car.Id}" };
             visual.Build(Palette.Car(session.ColorIndexOf(car)), car.Name);
+            visual.Impact += (position, strength, kind) =>
+            {
+                _effects.Shout(position, strength, kind);
+                Impact?.Invoke(position, strength, kind);
+            };
+            visual.BoostStarted += v => BoostStarted?.Invoke(v);
             AddChild(visual);
             _visuals.Add(visual);
         }
@@ -30,22 +57,37 @@ public partial class RaceVisuals : Node3D
         return true;
     }
 
-    public void UpdateCars(IRaceSession session, float alpha, float delta)
+    /// <summary>Moves every car. When <paramref name="podium"/> is set, the top three stand on the podium instead.</summary>
+    public void UpdateCars(IRaceSession session, float alpha, float delta, IReadOnlyList<RaceStanding>? podium)
     {
         IReadOnlyList<RaceCar> cars = session.Cars;
         for (int i = 0; i < cars.Count && i < _visuals.Count; i++)
         {
             RaceCar car = cars[i];
-            _visuals[i].UpdateFrom(session.GetRenderState(car, alpha), car.Input.Steer, car.Params, delta);
+            CarVisual visual = _visuals[i];
+
+            int place = podium?.FirstOrDefault(s => s.Car == car)?.Position ?? 0;
+            if (podium != null && place is >= 1 and <= 3)
+            {
+                visual.ShowAt(Playroom.PodiumSpot(place), -Mathf.Pi / 2f, celebrate: true, delta);
+                continue;
+            }
+
+            visual.UpdateFrom(session.GetRenderState(car, alpha), car.Input.Steer, car.Params, delta);
+            _skids.Track(visual, visual.ToGlobal(new Vector3(-0.92f, 0, 0.8f)), visual.ToGlobal(new Vector3(-0.92f, 0, -0.8f)), visual.Skidding);
+            _playroom.CheerNear(visual.Position, visual.Speed);
         }
     }
 
     public Vector3 PositionOf(RaceCar car) => car.Id < _visuals.Count ? _visuals[car.Id].Position : Vector3.Zero;
 
+    public CarVisual? VisualOf(RaceCar car) => car.Id < _visuals.Count ? _visuals[car.Id] : null;
+
     public void Clear()
     {
         foreach (CarVisual visual in _visuals) visual.QueueFree();
         _visuals.Clear();
+        _skids?.Clear();
         _session = null;
         _generation = -1;
     }

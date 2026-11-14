@@ -42,6 +42,15 @@ public sealed class RaceCar
     public float? LastLapTime { get; private set; }
     public float? BestLapTime { get; private set; }
 
+    /// <summary>Spins this car caused (spin or PIT on someone else).</summary>
+    public int SpinsCaused { get; set; }
+
+    /// <summary>Times this car was spun.</summary>
+    public int TimesSpun { get; set; }
+
+    /// <summary>Front-to-front crashes this car was in.</summary>
+    public int HeadOns { get; set; }
+
     /// <summary>Puts the car at a standstill at the given spot and clears all lap and race progress.</summary>
     public void ResetTo(Track track, Vector2 position, float heading)
     {
@@ -57,6 +66,9 @@ public sealed class RaceCar
         LastLapTime = null;
         BestLapTime = null;
         FinishTime = null;
+        SpinsCaused = 0;
+        TimesSpun = 0;
+        HeadOns = 0;
     }
 
     internal void UpdateLaps(float dt)
@@ -90,10 +102,55 @@ public sealed class World(Track track)
     public const float TickDelta = 1f / TickRate;
 
     private readonly List<RaceCar> _cars = [];
+    private readonly List<HitRecord> _hits = [];
+    private readonly List<HitEffect> _outgoing = [];
 
     public Track Track { get; } = track;
+
+    /// <summary>Knocks during the last tick between two cars this world simulates.</summary>
+    public IReadOnlyList<HitRecord> Hits => _hits;
+
+    /// <summary>
+    /// Knocks during the last tick where a car this world simulates hit a car simulated elsewhere. The victim's
+    /// own game must apply them, so they have to be sent there.
+    /// </summary>
+    public IReadOnlyList<HitEffect> OutgoingHits => _outgoing;
     public IReadOnlyList<RaceCar> Cars => _cars;
     public long Tick { get; private set; }
+
+    /// <summary>
+    /// Our car against a car simulated elsewhere (whose state we only see). The attacker decides the hit:
+    /// if we hit them, we keep our own reaction and queue theirs to be sent; if they hit us, we only get
+    /// pushed apart here and wait for their game to send us the knock. Head-ons are detected by both.
+    /// </summary>
+    private void ResolveWithRemote(RaceCar local, RaceCar remote)
+    {
+        CarState keepLocal = local.State;
+        CarState keepRemote = remote.State;
+        (HitKind onLocal, HitKind onRemote) = CarCollision.Resolve(ref local.State, local.Params, ref remote.State, remote.Params);
+        CarState hitRemote = remote.State;
+        remote.State = keepRemote;
+
+        if (onLocal != HitKind.None && onLocal != HitKind.HeadOn)
+        {
+            System.Numerics.Vector2 separated = local.State.Position;
+            local.State = keepLocal;
+            local.State.Position = separated;
+        }
+
+        if (onRemote != HitKind.None)
+        {
+            _outgoing.Add(new HitEffect(
+                local.Id,
+                remote.Id,
+                onRemote,
+                hitRemote.Velocity - keepRemote.Velocity,
+                hitRemote.SkidTime,
+                hitRemote.SpinTime > keepRemote.SpinTime ? hitRemote.SpinTime : 0f,
+                hitRemote.SpinRate - keepRemote.SpinRate,
+                hitRemote.DizzyTime));
+        }
+    }
 
     public RaceCar AddCar(CarParams parameters)
     {
@@ -121,6 +178,8 @@ public sealed class World(Track track)
 
     public void Step()
     {
+        _hits.Clear();
+        _outgoing.Clear();
         foreach (RaceCar car in _cars)
         {
             car.PreviousState = car.State;
@@ -148,12 +207,16 @@ public sealed class World(Track track)
                 RaceCar b = _cars[j];
                 if (!a.Simulated && !b.Simulated) continue;
 
-                // A car simulated elsewhere is pushed by its own owner; here it acts as an obstacle only.
-                CarState keepA = a.State;
-                CarState keepB = b.State;
-                CarCollision.Resolve(ref a.State, a.Params, ref b.State, b.Params);
-                if (!a.Simulated) a.State = keepA;
-                if (!b.Simulated) b.State = keepB;
+                if (a.Simulated && b.Simulated)
+                {
+                    (HitKind onA, HitKind onB) = CarCollision.Resolve(ref a.State, a.Params, ref b.State, b.Params);
+                    if (onA != HitKind.None) _hits.Add(new HitRecord(b.Id, a.Id, onA));
+                    if (onB != HitKind.None) _hits.Add(new HitRecord(a.Id, b.Id, onB));
+                }
+                else
+                {
+                    ResolveWithRemote(a.Simulated ? a : b, a.Simulated ? b : a);
+                }
             }
         }
 
@@ -161,6 +224,7 @@ public sealed class World(Track track)
         {
             car.UpdateLaps(TickDelta);
         }
+
 
         Tick++;
     }

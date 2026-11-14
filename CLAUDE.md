@@ -24,6 +24,23 @@ The user writes in Norwegian; answer in Norwegian. Code, identifiers and comment
   `dotnet/project/solution_directory="../"` so Godot builds the root `CrashCade.sln`.
 - `game/tuning.json` — car tuning saved from the in-game panel (F1) when run from the editor.
 
+## Look and sound (game/scripts)
+
+- Cartoon style: `Toon` (toon-shaded materials + a full-screen ink-outline pass on the camera), `UiTheme`
+  (Lilita One / Bangers fonts in `game/fonts`, OFL). Godot does not pass themes through CanvasLayer, so assign
+  `UiTheme.Shared` to each top-level Control on a CanvasLayer.
+- World: `Playroom` ("Lekerommet": wooden floor shader, rug, toys, spectators, bunting, start gantry with lights,
+  podium), `TrackBuilder` (road mat + toy-block rails), `CarVisual` (car with a face, squash/stretch, impact
+  detection from velocity changes), `Effects` (comic shouts, sparks, confetti, `SkidMarks`, `SpeedLines`),
+  `Showcase` (menu/lobby cars on the podium).
+- Audio: `Synth` generates every sound and the music loop in code (no files); `GameAudio` plays them (buses
+  Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
+- Test flags also include `--autodrift` (autopilot drifts in corners), `--laps N` (offline), `--crash-test`
+  (a bot T-bones you after the start), `--screenshot-interval S`, `--perf` (frame times, printed every 10 s —
+  printing to the console every second caused the very stutter it measured), and `--no-fx/--no-skids/
+  --no-outline/--no-shadows/--no-audio/--no-vsync` to isolate costs. F3 in game shows FPS and the slowest frame.
+- Don't run test instances while the user is playing: they compete for the machine and look like lag.
+
 ## Conventions
 
 - Sim coordinates: 2D plane, X right, Y down the screen. Heading 0 = +X, positive = clockwise = right turn.
@@ -58,6 +75,11 @@ Friends play remotely, and the game must not depend on servers the author runs.
   Remote cars are interpolated ~100 ms behind. Sends are 60 Hz; the render clock is corrected gently
   (see `RaceClient.AdvanceRenderClock`) — aggressive correction caused visible stutter.
 - Bump `Protocol.Version` whenever a message layout changes.
+- Car-on-car knocks (`CarCollision`): attacker/victim, where the victim was hit (bump/skid, rear push, side spin,
+  PIT on a rear corner, head-on), boost counts as extra mass, protection after a spin, wall graze vs slam.
+  Online the **attacker decides**: only the attacker sees the victim as it was before the hit, so its `World`
+  queues a `HitEffect` (`OutgoingHits`) that goes via the host to the victim's game (`MessageType.HitOn`). The
+  host counts knocks (`Race.RecordHit`) for the awards (`RaceAwards`). Head-ons are detected by both sides.
 - Hosting = `CompositeServerTransport(loopback for the host's own player, LiteNet :7777, Steam)`.
   Joining: the menu field takes a room code (5 chars → Steam lobby search) or an IP address.
 

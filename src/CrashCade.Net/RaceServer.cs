@@ -76,6 +76,7 @@ public sealed class RaceServer : IDisposable
             }
 
             race.Step();
+            foreach (HitEffect hit in race.World.OutgoingHits) DeliverHit(hit);
             if (_tick % Protocol.SendInterval == 0) BroadcastSnapshot(race);
         }
 
@@ -149,6 +150,9 @@ public sealed class RaceServer : IDisposable
                 case MessageType.CarUpdate:
                     OnCarUpdate(player, r);
                     break;
+                case MessageType.HitOn:
+                    OnHitFromPlayer(player, r);
+                    break;
             }
         }
         catch (InvalidDataException)
@@ -193,6 +197,39 @@ public sealed class RaceServer : IDisposable
         state.TrackDistance = car.State.TrackDistance;
         car.State = state;
         car.Input = new CarInput(0f, 0f, steer, false, false);
+    }
+
+    /// <summary>A player's car hit another car: apply the knock to a bot here, or pass it on to the victim's player.</summary>
+    private void OnHitFromPlayer(Player player, ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        HitEffect hit = r.ReadHitEffect();
+        if (raceId != _raceId || _race == null || !_carByPlayer.TryGetValue(player.Id, out RaceCar? attacker)) return;
+        if (hit.AttackerId != attacker.Id || hit.VictimId == attacker.Id || hit.VictimId >= _race.Cars.Count) return;
+        DeliverHit(hit);
+    }
+
+    /// <summary>Counts a knock and makes sure the victim's car feels it, wherever that car is simulated.</summary>
+    private void DeliverHit(HitEffect hit)
+    {
+        if (_race == null) return;
+        _race.RecordHit(hit.Record);
+
+        RaceCar victim = _race.Cars[hit.VictimId];
+        if (victim.Simulated)
+        {
+            hit.ApplyTo(ref victim.State);
+            return;
+        }
+
+        byte owner = _carByPlayer.FirstOrDefault(kv => kv.Value == victim).Key;
+        Player? target = _players.Values.FirstOrDefault(p => p.Id == owner && p.Welcomed);
+        if (target == null) return;
+
+        ByteWriter w = _writer.Begin(MessageType.HitOn);
+        w.WriteInt(_raceId);
+        w.WriteHitEffect(hit);
+        _transport.Send(target.Connection, w.Buffer, w.Length, Delivery.Reliable);
     }
 
     private void TryStartRace()
@@ -279,6 +316,9 @@ public sealed class RaceServer : IDisposable
             w.WriteByte((byte)Math.Min(car.Laps.LapsCompleted, race.Settings.Laps));
             w.WriteByte(positions[car.Id]);
             w.WriteFloat(car.FinishTime ?? -1f);
+            w.WriteByte((byte)Math.Min(car.SpinsCaused, 255));
+            w.WriteByte((byte)Math.Min(car.TimesSpun, 255));
+            w.WriteByte((byte)Math.Min(car.HeadOns, 255));
         }
 
         Broadcast(w, Delivery.Unreliable);

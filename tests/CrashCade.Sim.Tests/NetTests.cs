@@ -152,6 +152,56 @@ public class NetTests
     }
 
     [Fact]
+    public void Ramming_another_player_online_spins_them_on_their_screen_and_counts_for_the_attacker()
+    {
+        using var s = new Setup(players: 2);
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+        s.AllReady();
+        s.TickUntil(() => s.Clients.All(c => c.View?.Phase == RacePhase.Racing));
+
+        RaceClient attackerClient = s.Clients[0];
+        RaceClient victimClient = s.Clients[1];
+        RaceCar attacker = attackerClient.LocalCar!;
+        RaceCar victim = victimClient.LocalCar!;
+
+        // The victim parks in the middle of the start straight; let everyone see it there.
+        (Vector2 spot, Vector2 tangent) = attackerClient.Track!.SampleAt(30f);
+        float heading = MathF.Atan2(tangent.Y, tangent.X);
+        void Park()
+        {
+            victim.State.Position = spot;
+            victim.State.Velocity = Vector2.Zero;
+            victim.State.Heading = heading;
+        }
+
+        for (int i = 0; i < 30; i++)
+        {
+            Park();
+            attacker.State.Position = spot + new Vector2(-tangent.Y, tangent.X) * 7f + tangent * 40f;
+            s.Tick(_ => default);
+        }
+
+        // The attacker comes in square from the side at speed.
+        var side = new Vector2(tangent.Y, -tangent.X);
+        attacker.State.Position = spot - side * 6.5f;
+        attacker.State.Velocity = side * 22f;
+        attacker.State.Heading = MathF.Atan2(side.Y, side.X);
+
+        bool spun = false;
+        for (int i = 0; i < World.TickRate * 2 && !spun; i++)
+        {
+            if (victim.State.SpinTime <= 0f && !spun) victim.State.Velocity = Vector2.Zero;
+            s.Tick(c => c == attackerClient ? new CarInput(1f, 0f, 0f, false, false) : default);
+            spun = victim.State.SpinTime > 0f;
+        }
+
+        Assert.True(spun, "The victim's own game should spin its car after being rammed.");
+        s.TickUntil(() => victimClient.Cars[attacker.Id].SpinsCaused == 1, maxSeconds: 2f);
+        Assert.Equal(1, s.Server.Race!.Cars[attacker.Id].SpinsCaused);
+        Assert.Equal(1, s.Server.Race!.Cars[victim.Id].TimesSpun);
+    }
+
+    [Fact]
     public void A_player_who_leaves_mid_race_is_taken_over_by_a_bot()
     {
         using var s = new Setup(players: 2, laps: 1);

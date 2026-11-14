@@ -24,9 +24,10 @@ public partial class LobbyPanel : CanvasLayer
     {
         var panel = new PanelContainer
         {
-            AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 0.5f, AnchorBottom = 0.5f,
-            OffsetLeft = -260, OffsetRight = 260, OffsetTop = -280, OffsetBottom = 280,
+            AnchorLeft = 1f, AnchorRight = 1f, AnchorTop = 0.5f, AnchorBottom = 0.5f,
+            OffsetLeft = -560, OffsetRight = -40, OffsetTop = -300, OffsetBottom = 300,
         };
+        panel.Theme = UiTheme.Shared;
         AddChild(panel);
 
         var margin = new MarginContainer();
@@ -37,7 +38,7 @@ public partial class LobbyPanel : CanvasLayer
         layout.AddThemeConstantOverride("separation", 12);
         margin.AddChild(layout);
 
-        _title = new Label { HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = new LabelSettings { FontSize = 34 } };
+        _title = new Label { HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = UiTheme.Shout(52, UiTheme.Accent, comic: true) };
         layout.AddChild(_title);
 
         var room = new HBoxContainer();
@@ -61,6 +62,7 @@ public partial class LobbyPanel : CanvasLayer
         layout.AddChild(_bots);
 
         _ready = new Button { CustomMinimumSize = new Vector2(0, 44), FocusMode = Control.FocusModeEnum.None };
+        _ready.Pressed += () => GameAudio.Instance?.Click();
         _ready.Pressed += () => ReadyToggled?.Invoke();
         layout.AddChild(_ready);
 

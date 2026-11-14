@@ -27,6 +27,7 @@ public partial class TuningPanel : CanvasLayer
             OffsetLeft = -400, OffsetRight = -12, OffsetTop = 12, OffsetBottom = -12,
             Visible = false,
         };
+        _panel.Theme = UiTheme.Shared;
         AddChild(_panel);
 
         var layout = new VBoxContainer();

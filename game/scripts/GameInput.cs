@@ -15,6 +15,8 @@ public static class GameInput
     public const string ResetCar = "reset_car";
     public const string ToggleTuning = "toggle_tuning";
     public const string Confirm = "confirm";
+    public const string ToggleMusic = "toggle_music";
+    public const string ToggleFps = "toggle_fps";
 
     public static void RegisterActions()
     {
@@ -44,6 +46,9 @@ public static class GameInput
         AddJoyButton(ResetCar, JoyButton.Back);
 
         Add(ToggleTuning, 0.5f, Key.F1, Key.Tab);
+
+        Add(ToggleMusic, 0.5f, Key.M);
+        Add(ToggleFps, 0.5f, Key.F3);
 
         Add(Confirm, 0.5f, Key.Enter, Key.KpEnter);
         AddJoyButton(Confirm, JoyButton.Start);

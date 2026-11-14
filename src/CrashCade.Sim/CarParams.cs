@@ -48,6 +48,23 @@ public sealed class CarParams
     [Tunable(0, 1, "Kollisjon", "Fartstap mot vegg")] public float WallFriction = 0.25f;
     [Tunable(0, 1, "Kollisjon", "Sprett mot bil")] public float CarBounce = 0.6f;
     [Tunable(0.5f, 3, "Kollisjon", "Kollisjonsradius")] public float Radius = 1.25f;
+    [Tunable(5, 30, "Kollisjon", "Fart for vegg-smell")] public float WallSlamSpeed = 13f;
+    [Tunable(0, 1, "Kollisjon", "Fart igjen etter vegg-smell")] public float WallSlamKeep = 0.3f;
+
+    [Tunable(0, 3, "Dulting", "Ekstra vekt ved boost")] public float BoostMassBonus = 1f;
+    [Tunable(0, 0.5f, "Dulting", "Fartstap ved streif")] public float GlanceSpeedLoss = 0.05f;
+    [Tunable(0, 0.9f, "Dulting", "Fartstap ved rett treff")] public float DirectSpeedLoss = 0.3f;
+    [Tunable(0, 0.9f, "Dulting", "Fartstap front mot front")] public float HeadOnSpeedLoss = 0.5f;
+    [Tunable(0, 1.5f, "Dulting", "Maks skrens etter dult (s)")] public float BumpSkidTime = 0.5f;
+    [Tunable(0, 0.2f, "Dulting", "Skrens per m/s treff")] public float BumpSkidPerSpeed = 0.045f;
+    [Tunable(0, 1, "Dulting", "Vridning ved dult")] public float BumpYawKick = 0.3f;
+    [Tunable(2, 30, "Dulting", "Treff-fart for spinn i siden")] public float SpinImpactSpeed = 11f;
+    [Tunable(1, 20, "Dulting", "Sidefart for PIT")] public float PitMinSpeed = 5f;
+    [Tunable(0.2f, 2.5f, "Dulting", "Spinn-lengde (s)")] public float SpinDuration = 0.85f;
+    [Tunable(2, 20, "Dulting", "Spinn-fart (rad/s)")] public float SpinRate = 9f;
+    [Tunable(0.2f, 6, "Dulting", "Grep under spinn")] public float SpinGrip = 1.2f;
+    [Tunable(0, 3, "Dulting", "Beskyttelse etter spinn (s)")] public float ProtectionTime = 1.2f;
+    [Tunable(0, 2, "Dulting", "Svimmel etter smell (s)")] public float DizzyTime = 0.9f;
 
     public CarParams Clone() => (CarParams)MemberwiseClone();
 

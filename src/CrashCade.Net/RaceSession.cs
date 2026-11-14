@@ -46,9 +46,9 @@ public sealed class OfflineSession : IRaceSession
 
     private readonly Race _race;
 
-    public OfflineSession(string playerName, CarParams parameters)
+    public OfflineSession(string playerName, CarParams parameters, int laps = 3)
     {
-        _race = new Race(TrackLayouts.Toybox());
+        _race = new Race(TrackLayouts.Toybox(), new RaceSettings { Laps = laps });
         LocalParams = parameters;
         LocalCar = _race.AddCar(playerName, parameters);
         foreach ((string name, BotProfile profile) in Bots) _race.AddCar(name, parameters, isBot: true, profile);

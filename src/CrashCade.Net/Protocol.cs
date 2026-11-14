@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 2;
+    public const ushort Version = 3;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;
@@ -28,6 +28,7 @@ public enum MessageType : byte
     SetReady = 2,
     SetFillBots = 3,
     CarUpdate = 4,
+    HitOn = 5,
 
     // Host → player
     Welcome = 10,
@@ -187,10 +188,13 @@ public static class Codec
         w.WriteVector2(s.Velocity);
         w.WriteFloat(s.Heading);
         w.WriteFloat(s.YawRate);
-        w.WriteByte((byte)((s.Drifting ? 1 : 0) | (s.DriftDirection < 0 ? 2 : 0)));
+        w.WriteByte((byte)((s.Drifting ? 1 : 0) | (s.DriftDirection < 0 ? 2 : 0)
+            | (s.SkidTime > 0f ? 4 : 0) | (s.SpinTime > 0f ? 8 : 0) | (s.ProtectedTime > 0f ? 16 : 0)));
         w.WriteFloat(s.DriftTime);
         w.WriteFloat(s.BoostTime);
         w.WriteFloat(steer);
+        w.WriteFloat(s.DizzyTime);
+        w.WriteByte((byte)s.LastHit);
     }
 
     public static CarState ReadCarState(this ByteReader r, out float steer)
@@ -208,7 +212,41 @@ public static class Codec
         s.DriftTime = r.ReadFloat();
         s.BoostTime = r.ReadFloat();
         steer = r.ReadFloat();
+        s.DizzyTime = r.ReadFloat();
+        s.LastHit = (HitKind)r.ReadByte();
+
+        // Timers for other players' cars are only needed for show, so a flag is enough.
+        s.SkidTime = (flags & 4) != 0 ? 0.1f : 0f;
+        s.SpinTime = (flags & 8) != 0 ? 0.1f : 0f;
+        s.ProtectedTime = (flags & 16) != 0 ? 0.1f : 0f;
         return s;
+    }
+
+    public static void WriteHitEffect(this ByteWriter w, in HitEffect e)
+    {
+        w.WriteByte((byte)e.AttackerId);
+        w.WriteByte((byte)e.VictimId);
+        w.WriteByte((byte)e.Kind);
+        w.WriteVector2(e.VelocityChange);
+        w.WriteFloat(e.SkidTime);
+        w.WriteFloat(e.SpinTime);
+        w.WriteFloat(e.SpinRate);
+        w.WriteFloat(e.DizzyTime);
+    }
+
+    public static HitEffect ReadHitEffect(this ByteReader r)
+    {
+        int attacker = r.ReadByte();
+        int victim = r.ReadByte();
+        var kind = (HitKind)r.ReadByte();
+        if (!Enum.IsDefined(kind)) throw new InvalidDataException("Unknown hit kind.");
+        Vector2 dv = r.ReadVector2();
+        float skid = Math.Clamp(r.ReadFloat(), 0f, 3f);
+        float spinTime = Math.Clamp(r.ReadFloat(), 0f, 3f);
+        float spinRate = Math.Clamp(r.ReadFloat(), -30f, 30f);
+        float dizzy = Math.Clamp(r.ReadFloat(), 0f, 3f);
+        if (dv.Length() > 60f || float.IsNaN(dv.X) || float.IsNaN(dv.Y)) dv = Vector2.Zero;
+        return new HitEffect(attacker, victim, kind, dv, skid, spinTime, spinRate, dizzy);
     }
 
     /// <summary>The host's car tuning, so everyone in the race drives the same car.</summary>

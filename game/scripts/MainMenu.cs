@@ -20,9 +20,10 @@ public partial class MainMenu : CanvasLayer
     {
         var panel = new PanelContainer
         {
-            AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 0.5f, AnchorBottom = 0.5f,
-            OffsetLeft = -230, OffsetRight = 230, OffsetTop = -250, OffsetBottom = 250,
+            AnchorLeft = 1f, AnchorRight = 1f, AnchorTop = 0.5f, AnchorBottom = 0.5f,
+            OffsetLeft = -520, OffsetRight = -50, OffsetTop = -280, OffsetBottom = 280,
         };
+        panel.Theme = UiTheme.Shared;
         AddChild(panel);
 
         var margin = new MarginContainer();
@@ -33,12 +34,22 @@ public partial class MainMenu : CanvasLayer
         layout.AddThemeConstantOverride("separation", 12);
         margin.AddChild(layout);
 
-        layout.AddChild(new Label
+        var logo = new Label
         {
-            Text = "CrashCade",
+            Text = "CRASHCADE",
             HorizontalAlignment = HorizontalAlignment.Center,
-            LabelSettings = new LabelSettings { FontSize = 52, FontColor = new Color(1f, 0.55f, 0.25f), OutlineSize = 10, OutlineColor = Colors.Black },
-        });
+            LabelSettings = UiTheme.Shout(84, UiTheme.Accent, comic: true),
+            RotationDegrees = -3f,
+        };
+        layout.AddChild(logo);
+        layout.AddChild(new Label { Text = "Kaosracing i lekerommet!", HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = UiTheme.Shout(20, UiTheme.Gold) });
+        logo.Ready += () =>
+        {
+            logo.PivotOffset = logo.Size / 2f;
+            Tween tween = logo.CreateTween().SetLoops();
+            tween.TweenProperty(logo, "scale", new Vector2(1.06f, 1.06f), 0.6f).SetTrans(Tween.TransitionType.Sine);
+            tween.TweenProperty(logo, "scale", Vector2.One, 0.6f).SetTrans(Tween.TransitionType.Sine);
+        };
 
         layout.AddChild(new Label { Text = "Navn" });
         _name = new LineEdit { Text = settings.Name, PlaceholderText = "Hva skal de andre se?", MaxLength = 16 };
@@ -67,6 +78,7 @@ public partial class MainMenu : CanvasLayer
     private static Button MakeButton(string text, Action onPressed)
     {
         var button = new Button { Text = text, CustomMinimumSize = new Vector2(0, 40) };
+        button.Pressed += () => GameAudio.Instance?.Click();
         button.Pressed += onPressed;
         return button;
     }
