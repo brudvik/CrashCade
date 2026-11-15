@@ -20,6 +20,17 @@ public static class Loc
 
     public static bool English => Language == Language.English;
 
+    /// <summary>
+    /// The language for a saved choice ("no" / "en"), or, without one, the computer's: Norwegian (bokmål,
+    /// nynorsk) gives Norwegian, anything else English.
+    /// </summary>
+    public static Language FromSetting(string? code) => code switch
+    {
+        "en" => Language.English,
+        "no" => Language.Norwegian,
+        _ => Godot.OS.GetLocaleLanguage() is "nb" or "nn" or "no" ? Language.Norwegian : Language.English,
+    };
+
     public static string T(string norwegian)
     {
         if (!English || string.IsNullOrEmpty(norwegian)) return norwegian;

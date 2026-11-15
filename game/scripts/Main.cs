@@ -66,7 +66,7 @@ public partial class Main : Node3D
     {
         GameInput.RegisterActions();
         GameInput.ImportKeys(_settings.Keys);
-        Loc.Language = _settings.Language == "en" ? Language.English : Language.Norwegian;
+        Loc.Language = Loc.FromSetting(_settings.Language);
         if (ArgValue("--lang") is { } lang) Loc.Language = lang == "en" ? Language.English : Language.Norwegian;
         ThemeDB.FallbackFont = UiTheme.Body;
 
@@ -395,7 +395,7 @@ public partial class Main : Node3D
     private void RebuildForLanguage()
     {
         RememberName();
-        Loc.Language = _settings.Language == "en" ? Language.English : Language.Norwegian;
+        Loc.Language = Loc.FromSetting(_settings.Language);
         int tab = _settingsPanel?.CurrentTab ?? 0;
         CloseSettings();
 

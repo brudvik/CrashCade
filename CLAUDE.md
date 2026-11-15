@@ -1,7 +1,9 @@
 # CrashCade
 
 Top-down 2.5D arcade multiplayer racer. Vision and MVP scope: `docs/crashcade-visjon.txt` (Norwegian).
-The user writes in Norwegian; answer in Norwegian. Code, identifiers and comments are in English; in-game text is Norwegian.
+The user writes in Norwegian; answer in Norwegian. Code, identifiers and comments are in English. In-game text is
+Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the language follows the computer
+(Norwegian → Norwegian, else English) unless chosen in the settings.
 
 ## Stack
 

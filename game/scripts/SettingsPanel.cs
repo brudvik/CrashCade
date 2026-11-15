@@ -108,7 +108,7 @@ public partial class SettingsPanel : CanvasLayer
         var language = new OptionButton();
         language.AddItem("Norsk");
         language.AddItem("English");
-        language.Selected = _settings.Language == "en" ? 1 : 0;
+        language.Selected = Loc.English ? 1 : 0;
         language.ItemSelected += index =>
         {
             _settings.Language = index == 1 ? "en" : "no";

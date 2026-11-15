@@ -11,8 +11,8 @@ public sealed class ClientSettings
     public string Name { get; set; } = "";
     public string Address { get; set; } = "127.0.0.1";
 
-    /// <summary>"no" or "en".</summary>
-    public string Language { get; set; } = "no";
+    /// <summary>"no" or "en" when the player has chosen; null = follow the computer's language.</summary>
+    public string? Language { get; set; }
 
     public float MasterVolume { get; set; } = 1f;
     public float MusicVolume { get; set; } = 0.8f;
