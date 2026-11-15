@@ -19,6 +19,11 @@ public partial class Main : Node3D
 {
     private readonly ClientSettings _settings = ClientSettings.Load();
     private SettingsPanel? _settingsPanel;
+    private PauseMenu? _pauseMenu;
+    private HowToPlay? _howTo;
+    private bool _menuWasVisible;
+    private bool _lobbyWasVisible;
+    private bool _pauseOpenedForTest;
     private (bool Fullscreen, string Resolution, bool VSync)? _appliedDisplay;
     private readonly string[] _args = OS.GetCmdlineUserArgs();
 
@@ -142,10 +147,12 @@ public partial class Main : Node3D
         CreateMenu();
         CreateLobby();
         ApplySettings();
+        _menu.FocusDefault();
         if (int.TryParse(ArgValue("--settings-tab"), out int settingsTab)) OpenSettings(settingsTab);
-        bool skipIntro = HasArg("--no-intro") || HasArg("--offline") || HasArg("--host") || HasArg("--autopilot") || ArgValue("--join") != null
+        bool skipIntro = HasArg("--no-intro") || HasArg("--howto") || HasArg("--offline") || HasArg("--host") || HasArg("--autopilot") || ArgValue("--join") != null
             || ArgValue("--settings-tab") != null || DisplayServer.GetName() == "headless";
         if (!skipIntro) AddChild(new LogoIntro { Name = "Intro" });
+        if (HasArg("--howto")) OpenHowTo(beforeRace: false, then: null);
 
         Effects.Disabled = HasArg("--no-fx");
         if (HasArg("--no-skids")) skids.ProcessMode = ProcessModeEnum.Disabled;
@@ -175,9 +182,11 @@ public partial class Main : Node3D
 
         if (_session == null) return;
 
+        if (_pauseMenu != null && _session is OfflineSession) return;
+
         CarInput input = _autopilot && _session.LocalCar is { } car && _session.World is { } world
             ? AutoPilot.Drive(car, world)
-            : GameInput.Read();
+            : _pauseMenu != null ? default : GameInput.Read();
         if (_autopilot && HasArg("--autodrift") && MathF.Abs(input.Steer) > 0.5f) input = input with { Drift = true };
         _session.Tick(input, Input.IsActionJustPressed(GameInput.ResetCar));
         ReactToCarEvents();
@@ -194,11 +203,6 @@ public partial class Main : Node3D
             _client.SetReady(true);
         }
 
-        if (Input.IsActionJustPressed(GameInput.Confirm))
-        {
-            if (_session.View?.Phase == RacePhase.Finished) _session.RequestRematch();
-            else if (_session.LocalCar == null) ToggleReady();
-        }
 
         if (_session.LocalCar is { } local)
         {
@@ -210,33 +214,17 @@ public partial class Main : Node3D
 
     public override void _Process(double delta)
     {
-        if (Input.IsActionJustPressed("ui_cancel"))
-        {
-            if (_settingsPanel != null)
-            {
-                if (!_settingsPanel.Busy) CloseSettings();
-            }
-            else if (_session != null)
-            {
-                Leave(null);
-                return;
-            }
-            else
-            {
-                GetTree().Quit();
-                return;
-            }
-        }
+        if (Input.IsActionJustPressed(GameInput.Pause)) Back();
 
         if (Input.IsActionJustPressed(GameInput.ToggleTuning)) ToggleTuning();
-        if (Input.IsActionJustPressed(GameInput.ToggleMusic))
+        if (Input.IsActionJustPressed(GameInput.ToggleMusic) && GetViewport().GuiGetFocusOwner() is not LineEdit)
         {
             _audio.ToggleMusic();
             _settings.MusicOn = !_audio.MusicMuted;
             _settings.Save();
         }
 
-        if (Input.IsActionJustPressed(GameInput.ToggleFps))
+        if (Input.IsActionJustPressed(GameInput.ToggleFps) && GetViewport().GuiGetFocusOwner() is not LineEdit)
         {
             _fps.Visible = !_fps.Visible;
             _settings.ShowFps = _fps.Visible;
@@ -248,7 +236,15 @@ public partial class Main : Node3D
         LogPerformance((float)delta);
 
         bool inRace = _session?.LocalCar != null && _session.View != null;
+        if (!inRace && _pauseMenu != null) ClosePause();
+        _menu.SetInteractive(_settingsPanel == null && _howTo == null);
+        _hud.SetInteractive(_pauseMenu == null && _settingsPanel == null);
         _menu.Visible = _session == null;
+        if (_menu.Visible && !_menuWasVisible && _settingsPanel == null && _howTo == null) _menu.FocusDefault();
+        _menuWasVisible = _menu.Visible;
+        bool lobbyVisible = _session != null && !inRace;
+        if (lobbyVisible && !_lobbyWasVisible) _lobby.FocusDefault();
+        _lobbyWasVisible = lobbyVisible;
         _lobby.Visible = _session != null && !inRace;
         _hud.Visible = inRace;
 
@@ -343,6 +339,12 @@ public partial class Main : Node3D
             _camera.Follow(_visuals.PositionOf(local), local.State.Velocity.ToGodot(), delta, boosting ? 0.12f : 0f);
             _speedLines.SetTarget(boosting ? 1f : 0f, delta);
         }
+        if (HasArg("--open-pause") && !_pauseOpenedForTest && view.Phase == RacePhase.Racing && view.RaceTime > 2f)
+        {
+            _pauseOpenedForTest = true;
+            OpenPause();
+        }
+
         _hud.UpdateFrom(session.View!, local, session);
         UpdateStartLights(session.View!);
     }
@@ -352,6 +354,8 @@ public partial class Main : Node3D
         _hud = new Hud { Name = "Hud", Visible = false };
         AddChild(_hud);
         _hud.SetTrack(_menuTrack);
+        _hud.RematchRequested += () => _session?.RequestRematch();
+        _hud.MenuRequested += () => Leave(null);
     }
 
     private void CreateMenu()
@@ -359,9 +363,10 @@ public partial class Main : Node3D
         _menu = new MainMenu { Name = "Menu" };
         AddChild(_menu);
         _menu.Setup(_settings);
-        _menu.OfflineRequested += StartOffline;
-        _menu.HostRequested += StartHost;
-        _menu.JoinRequested += () => StartJoin(_menu.Address);
+        _menu.OfflineRequested += () => FirstTimeHowTo(StartOffline);
+        _menu.HostRequested += () => FirstTimeHowTo(StartHost);
+        _menu.JoinRequested += () => FirstTimeHowTo(() => StartJoin(_menu.Address));
+        _menu.HowToRequested += () => OpenHowTo(beforeRace: false, then: null);
         _menu.SettingsRequested += () => OpenSettings();
         _menu.DifficultyChanged += level =>
         {
@@ -399,6 +404,89 @@ public partial class Main : Node3D
         _lobby.InviteRequested += () => _steamLobby?.InviteFriends();
     }
 
+    /// <summary>Esc / Start: close the topmost panel, or pause the race. Never quits from the main menu.</summary>
+    private void Back()
+    {
+        if (_howTo != null)
+        {
+            CloseHowTo(start: false);
+        }
+        else if (_settingsPanel != null)
+        {
+            if (!_settingsPanel.Busy) CloseSettings();
+        }
+        else if (_pauseMenu != null)
+        {
+            if (_pauseMenu.Confirming) _pauseMenu.ShowConfirm(false);
+            else ClosePause();
+        }
+        else if (_session?.LocalCar != null && _session.View != null)
+        {
+            OpenPause();
+        }
+        else if (_session != null)
+        {
+            Leave(null);
+        }
+    }
+
+    /// <summary>The very first race starts with "Slik spiller du".</summary>
+    private void FirstTimeHowTo(Action start)
+    {
+        if (_settings.SeenHowTo)
+        {
+            start();
+            return;
+        }
+
+        _settings.SeenHowTo = true;
+        _settings.Save();
+        OpenHowTo(beforeRace: true, then: start);
+    }
+
+    private Action? _afterHowTo;
+
+    private void OpenHowTo(bool beforeRace, Action? then)
+    {
+        if (_howTo != null) return;
+        RememberName();
+        _afterHowTo = then;
+        _howTo = new HowToPlay { Name = "HowTo" };
+        AddChild(_howTo);
+        _howTo.Setup(beforeRace);
+        _howTo.Closed += start => CloseHowTo(start);
+    }
+
+    private void CloseHowTo(bool start)
+    {
+        _howTo?.QueueFree();
+        _howTo = null;
+        Action? then = _afterHowTo;
+        _afterHowTo = null;
+        if (start && then != null) then();
+        else if (_session == null) _menu.FocusDefault();
+    }
+
+    private void OpenPause()
+    {
+        _pauseMenu = new PauseMenu { Name = "Pause" };
+        AddChild(_pauseMenu);
+        _pauseMenu.Setup(online: _session is not OfflineSession);
+        _pauseMenu.ResumeRequested += ClosePause;
+        _pauseMenu.SettingsRequested += () => OpenSettings();
+        _pauseMenu.LeaveRequested += () =>
+        {
+            ClosePause();
+            Leave(null);
+        };
+    }
+
+    private void ClosePause()
+    {
+        _pauseMenu?.QueueFree();
+        _pauseMenu = null;
+    }
+
     private void OpenSettings(int tab = 0)
     {
         if (_settingsPanel != null) return;
@@ -418,6 +506,8 @@ public partial class Main : Node3D
     {
         _settingsPanel?.QueueFree();
         _settingsPanel = null;
+        if (_pauseMenu != null) _pauseMenu.Refocus();
+        else if (_session == null) _menu.FocusDefault();
     }
 
     /// <summary>Menus are built with their text, so a language change builds them again (only possible from the menu).</summary>
@@ -702,7 +792,8 @@ public partial class Main : Node3D
             }, error => _steamNote = JoinLines(ipNote, error));
         }
 
-        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength() });
+        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength(),
+            CatchUpLevel = (CatchUpLevel)Math.Clamp(_settings.CatchUp, 0, 2) });
         _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName()) { BotNames = BotName };
         _session = _client;
         _menu.SetStatus("");
@@ -817,8 +908,12 @@ public partial class Main : Node3D
         if (_client is { PlayerId: not 0 } client) client.SetReady(!client.LocalReady);
     }
 
+    /// <summary>The tuning panel is a developer tool: only in the editor, or with --tuning.</summary>
+    private bool TuningAvailable => OS.HasFeature("editor") || HasArg("--tuning");
+
     private void ToggleTuning()
     {
+        if (!TuningAvailable) return;
         if (_client != null && _server == null)
         {
             return; // Only the host decides how the cars drive.

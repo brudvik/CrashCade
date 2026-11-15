@@ -14,9 +14,11 @@ public static class GameInput
     public const string UseItem = "use_item";
     public const string ResetCar = "reset_car";
     public const string ToggleTuning = "toggle_tuning";
-    public const string Confirm = "confirm";
     public const string ToggleMusic = "toggle_music";
     public const string ToggleFps = "toggle_fps";
+
+    /// <summary>Esc / Start: pause menu in a race, back out of panels elsewhere. Not B: that's the brake.</summary>
+    public const string Pause = "pause";
 
     /// <summary>Actions the player can put on other keys in the settings, with their (Norwegian) labels.</summary>
     public static readonly (string Action, string Label)[] Rebindable =
@@ -71,13 +73,14 @@ public static class GameInput
         Add(ResetCar, 0.5f, DefaultKeys[ResetCar]);
         AddJoyButton(ResetCar, JoyButton.Back);
 
-        Add(ToggleTuning, 0.5f, Key.F1, Key.Tab);
+        // Not Tab: that moves the focus between buttons.
+        Add(ToggleTuning, 0.5f, Key.F1);
 
         Add(ToggleMusic, 0.5f, Key.M);
         Add(ToggleFps, 0.5f, Key.F3);
 
-        Add(Confirm, 0.5f, Key.Enter, Key.KpEnter);
-        AddJoyButton(Confirm, JoyButton.Start);
+        Add(Pause, 0.5f, Key.Escape);
+        AddJoyButton(Pause, JoyButton.Start);
     }
 
     /// <summary>The keyboard keys on an action, in order (gamepad bindings are left alone).</summary>

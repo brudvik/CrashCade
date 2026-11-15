@@ -26,6 +26,9 @@ public sealed class ServerOptions
 
     /// <summary>Races per championship.</summary>
     public int SeriesLength = 1;
+
+    /// <summary>The catch-up level the host chose (already applied to <see cref="CarParams"/>), shown in the lobby.</summary>
+    public CatchUpLevel CatchUpLevel = CatchUpLevel.Normal;
 }
 
 /// <summary>
@@ -411,6 +414,9 @@ public sealed class RaceServer : IDisposable
         w.WriteByte(_leaderId);
         w.WriteBool(_options.FillWithBots);
         w.WriteBool(_race is { Phase: not RacePhase.Finished });
+        w.WriteByte((byte)_options.BotDifficulty);
+        w.WriteByte((byte)_options.CatchUpLevel);
+        w.WriteByte((byte)_options.SeriesLength);
         w.WriteByte((byte)players.Count);
         foreach (Player player in players)
         {

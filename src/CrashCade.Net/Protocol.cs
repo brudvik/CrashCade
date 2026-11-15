@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 6;
+    public const ushort Version = 7;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;

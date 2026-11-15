@@ -28,6 +28,18 @@ public static class UiTheme
     /// <summary>Bangers: comic-book lettering, for shouts like "BONK!" and the countdown.</summary>
     public static FontFile Comic => _comic ??= LoadFont("res://fonts/Bangers-Regular.ttf");
 
+    public static readonly Color FocusColor = new(1f, 0.95f, 0.3f);
+
+    /// <summary>A thick bright outline drawn just outside the control.</summary>
+    private static StyleBoxFlat FocusRing(int radius)
+    {
+        var ring = new StyleBoxFlat { DrawCenter = false, BorderColor = FocusColor };
+        ring.SetBorderWidthAll(4);
+        ring.SetCornerRadiusAll(radius);
+        ring.SetExpandMarginAll(5);
+        return ring;
+    }
+
     public static Theme Create()
     {
         var theme = new Theme { DefaultFont = Body, DefaultFontSize = 20 };
@@ -38,7 +50,12 @@ public static class UiTheme
         theme.SetStylebox("hover", "Button", Box(Accent.Lightened(0.2f), Ink, 16, 4, shadow: 6));
         theme.SetStylebox("pressed", "Button", Box(Accent.Darkened(0.2f), Ink, 16, 4, shadow: 0));
         theme.SetStylebox("disabled", "Button", Box(new Color(0.4f, 0.38f, 0.45f), Ink, 16, 4, shadow: 0));
-        theme.SetStylebox("focus", "Button", new StyleBoxEmpty());
+        // Keyboard and controller users must always see where they are: a bright ring around the focused control.
+        // Buttons cover OptionButton, CheckBox and CheckButton too (theme lookups follow the class hierarchy).
+        theme.SetStylebox("focus", "Button", FocusRing(18));
+        theme.SetStylebox("focus", "HSlider", FocusRing(10));
+        theme.SetStylebox("tab_focus", "TabContainer", FocusRing(10));
+        theme.SetStylebox("tab_focus", "TabBar", FocusRing(10));
         theme.SetColor("font_color", "Button", Colors.White);
         theme.SetColor("font_hover_color", "Button", Colors.White);
         theme.SetColor("font_pressed_color", "Button", new Color(1f, 0.95f, 0.85f));
@@ -48,7 +65,7 @@ public static class UiTheme
         theme.SetFontSize("font_size", "Button", 22);
 
         theme.SetStylebox("normal", "LineEdit", Box(new Color(0.06f, 0.05f, 0.12f), new Color(0.45f, 0.4f, 0.65f), 12, 3, shadow: 0));
-        theme.SetStylebox("focus", "LineEdit", Box(new Color(0.06f, 0.05f, 0.12f), Accent, 12, 3, shadow: 0));
+        theme.SetStylebox("focus", "LineEdit", FocusRing(14));
         theme.SetFontSize("font_size", "LineEdit", 22);
 
         theme.SetColor("font_outline_color", "Label", Ink);

@@ -54,11 +54,18 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   (`game/assets/music/ka-brudvik-crashcade-theme.mp3`, "CrashCade Theme" by Kjell Arne Brudvik), with the old
   synth loop as fallback. `GameAudio` plays them (buses Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
 - Logo and icon: `game/assets/logo` (menu logo, start-up `LogoIntro`, boot splash, window/exe icon). `--no-intro` skips the intro.
-- Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts in corners), `--laps N` (offline), `--crash-test`
+- Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--howto`, `--open-pause` (open those panels), `--tuning` (tuning panel outside the editor), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts in corners), `--laps N` (offline), `--crash-test`
   (a bot T-bones you after the start), `--screenshot-interval S`, `--perf` (frame times, printed every 10 s —
   printing to the console every second caused the very stutter it measured), and `--no-fx/--no-skids/
   --no-outline/--no-shadows/--no-audio/--no-vsync` to isolate costs. F3 in game shows FPS and the slowest frame.
 - Don't run test instances while the user is playing: they compete for the machine and look like lag.
+- Input: `GameInput.Pause` (Esc / Start) opens the pause menu in a race and backs out of panels elsewhere (never quits);
+  `Confirm` (Enter / A) is only the results-screen rematch; menus are navigated by focus (ui_accept). Don't use
+  `ui_cancel` in a race: on a gamepad it is B, the brake. The tuning panel only exists in the editor or with `--tuning`.
+- Version: `application/config/version` in `project.godot` (shown in the menu with the protocol number) and the
+  file/product version in `export_presets.cfg` — bump them together.
+- Test instances write their `--name` into the player's `user://client.json`: back it up and restore it around
+  two-instance runs.
 
 ## Conventions
 

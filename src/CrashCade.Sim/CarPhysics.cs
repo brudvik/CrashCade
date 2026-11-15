@@ -94,7 +94,8 @@ public static class CarPhysics
 
         if (s.BoostTime > 0f)
         {
-            vF += p.BoostAcceleration * dt;
+            // A boost pushes up to the boosted top speed, not beyond: stacked boosts and catch-up stay sane.
+            if (vF < maxSpeed) vF = MathF.Min(maxSpeed, vF + p.BoostAcceleration * dt);
             s.BoostTime = MathF.Max(0f, s.BoostTime - dt);
         }
         else if (throttle <= 0f && brake <= 0f && !airborne)

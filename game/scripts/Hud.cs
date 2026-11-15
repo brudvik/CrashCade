@@ -28,6 +28,15 @@ public partial class Hud : CanvasLayer
     private Label _resultsFooter = null!;
     private VBoxContainer _awards = null!;
     private Label _seriesLabel = null!;
+    private Button _rematch = null!;
+    private Button _toMenu = null!;
+    private Control _resultButtons = null!;
+
+    /// <summary>Rematch / next race / ready, from the results screen.</summary>
+    public event Action? RematchRequested;
+
+    /// <summary>Back to the main menu from the results screen.</summary>
+    public event Action? MenuRequested;
     private Label _breakdown = null!;
     private Minimap _minimap = null!;
     private PanelContainer _itemSlot = null!;
@@ -98,7 +107,7 @@ public partial class Hud : CanvasLayer
 
     public void UpdateFrom(IRaceView race, RaceCar player, IRaceSession session)
     {
-        _resultsFooter.Text = RematchHint(session);
+        UpdateRematchButton(session);
         if (_keysVersion != GameInput.Version) RefreshKeyHints();
         CarState s = player.State;
         _speed.Text = Loc.F("{0} KM/T", Mathf.RoundToInt(s.Velocity.Length() * 3.6f));
@@ -258,7 +267,26 @@ public partial class Hud : CanvasLayer
         layout.AddChild(_breakdown);
         _awards = new VBoxContainer();
         layout.AddChild(_awards);
-        _resultsFooter = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart, LabelSettings = UiTheme.Shout(20, Colors.White) };
+        var buttons = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        buttons.AddThemeConstantOverride("separation", 14);
+        _resultButtons = buttons;
+        layout.AddChild(buttons);
+        _rematch = new Button { CustomMinimumSize = new Vector2(260, 48) };
+        _rematch.Pressed += () =>
+        {
+            GameAudio.Instance?.Click();
+            RematchRequested?.Invoke();
+        };
+        buttons.AddChild(_rematch);
+        _toMenu = new Button { Text = Loc.T("Til menyen"), CustomMinimumSize = new Vector2(180, 48) };
+        _toMenu.Pressed += () =>
+        {
+            GameAudio.Instance?.Click();
+            MenuRequested?.Invoke();
+        };
+        buttons.AddChild(_toMenu);
+
+        _resultsFooter = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart, LabelSettings = UiTheme.Shout(16, new Color(0.8f, 0.83f, 0.95f)) };
         layout.AddChild(_resultsFooter);
     }
 
@@ -372,6 +400,7 @@ public partial class Hud : CanvasLayer
         if (_resultsShown) return;
         _resultsShown = true;
         Pop(_results, 1.08f);
+        Callable.From(() => _rematch.GrabFocus()).CallDeferred();
 
         foreach (Node child in _resultsGrid.GetChildren()) child.QueueFree();
         foreach (Node child in _awards.GetChildren()) child.QueueFree();
@@ -467,19 +496,29 @@ public partial class Hud : CanvasLayer
         return $"{title}: {award.Car.Name} ({detail})";
     }
 
-    private static string RematchHint(IRaceSession session)
+    /// <summary>Locks the results buttons while the pause menu is on top.</summary>
+    public void SetInteractive(bool interactive) =>
+        _resultButtons.FocusBehaviorRecursive = interactive ? Control.FocusBehaviorRecursiveEnum.Inherited : Control.FocusBehaviorRecursiveEnum.Disabled;
+
+    /// <summary>The rematch button's text: next race, new championship, or ready / waiting online.</summary>
+    private void UpdateRematchButton(IRaceSession session)
     {
         SeriesInfo series = session.Series;
-        if (session is not RaceClient client)
+        _resultsFooter.Text = Loc.T("Tab / piltaster flytter   ·   Enter velger");
+        if (session is RaceClient client)
         {
-            if (series.Length <= 1) return Loc.T("Enter / Start: omkamp");
-            return series.Over ? Loc.T("Enter / Start: nytt mesterskap") : Loc.F("Enter / Start: neste løp ({0} av {1})", series.Race + 1, series.Length);
+            int ready = client.Players.Count(p => p.Ready);
+            _rematch.Disabled = client.LocalReady;
+            _rematch.Text = client.LocalReady
+                ? Loc.F("Venter ({0}/{1})", ready, client.Players.Count)
+                : Loc.F("Klar! ({0}/{1})", ready, client.Players.Count);
+            return;
         }
 
-        int ready = client.Players.Count(p => p.Ready);
-        return client.LocalReady
-            ? Loc.F("Du er klar. Venter på de andre ({0}/{1})", ready, client.Players.Count)
-            : Loc.F("Enter / Start: klar for omkamp ({0}/{1} klare)", ready, client.Players.Count);
+        _rematch.Disabled = false;
+        _rematch.Text = series.Length <= 1 ? Loc.T("Omkamp")
+            : series.Over ? Loc.T("Nytt mesterskap")
+            : Loc.F("Neste løp ({0} av {1})", series.Race + 1, series.Length);
     }
 
     /// <summary>The key help line and the gift hint, from the player's own keys.</summary>
@@ -487,7 +526,7 @@ public partial class Hud : CanvasLayer
     {
         _keysVersion = GameInput.Version;
         _help.Text = Loc.F(
-            "{0} gass   {1} brems   {2}/{3} styr   {4} drift (eller brems + sving)   {5} bruk gave\n{6} tilbake på banen   F1/Tab tuning   M musikk   F3 FPS   Esc til menyen   •   Håndkontroller: RT/LT, venstre stikke, RB drift, X gave",
+            "{0} gass   {1} brems   {2}/{3} styr   {4} drift (eller brems + sving)   {5} bruk gave\n{6} tilbake på banen   M musikk   F3 FPS   Esc pause   •   Håndkontroller: RT/LT, venstre stikke, RB drift, X gave, Start pause",
             GameInput.Describe(GameInput.Accelerate),
             GameInput.Describe(GameInput.Brake),
             GameInput.Describe(GameInput.SteerLeft),

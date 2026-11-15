@@ -13,6 +13,7 @@ public partial class LobbyPanel : CanvasLayer
     private Control _roomRow = null!;
     private Label _roomCode = null!;
     private Button _invite = null!;
+    private Label _choices = null!;
 
     public event Action? ReadyToggled;
     public event Action<bool>? FillBotsToggled;
@@ -45,10 +46,10 @@ public partial class LobbyPanel : CanvasLayer
         _roomRow = room;
         _roomCode = new Label { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, LabelSettings = new LabelSettings { FontSize = 26, FontColor = new Color(1f, 0.8f, 0.3f) } };
         room.AddChild(_roomCode);
-        var copy = new Button { Text = Loc.T("Kopier"), FocusMode = Control.FocusModeEnum.None };
+        var copy = new Button { Text = Loc.T("Kopier") };
         copy.Pressed += () => CopyCodeRequested?.Invoke();
         room.AddChild(copy);
-        _invite = new Button { Text = Loc.T("Inviter venner"), FocusMode = Control.FocusModeEnum.None };
+        _invite = new Button { Text = Loc.T("Inviter venner") };
         _invite.Pressed += () => InviteRequested?.Invoke();
         room.AddChild(_invite);
         layout.AddChild(room);
@@ -57,16 +58,19 @@ public partial class LobbyPanel : CanvasLayer
         _players.AddThemeFontSizeOverride("normal_font_size", 22);
         layout.AddChild(_players);
 
-        _bots = new CheckBox { Text = Loc.T("Fyll opp med bots til 4 biler"), FocusMode = Control.FocusModeEnum.None };
+        _choices = new Label { LabelSettings = UiTheme.Shout(18, UiTheme.Gold) };
+        layout.AddChild(_choices);
+
+        _bots = new CheckBox { Text = Loc.T("Fyll opp med bots til 4 biler") };
         _bots.Toggled += pressed => FillBotsToggled?.Invoke(pressed);
         layout.AddChild(_bots);
 
-        _ready = new Button { CustomMinimumSize = new Vector2(0, 44), FocusMode = Control.FocusModeEnum.None };
+        _ready = new Button { CustomMinimumSize = new Vector2(0, 44) };
         _ready.Pressed += () => GameAudio.Instance?.Click();
         _ready.Pressed += () => ReadyToggled?.Invoke();
         layout.AddChild(_ready);
 
-        var leave = new Button { Text = Loc.T("Forlat (Esc)"), FocusMode = Control.FocusModeEnum.None };
+        var leave = new Button { Text = Loc.T("Forlat (Esc)") };
         leave.Pressed += () => LeaveRequested?.Invoke();
         layout.AddChild(leave);
 
@@ -74,8 +78,15 @@ public partial class LobbyPanel : CanvasLayer
         layout.AddChild(_info);
     }
 
+    /// <summary>Puts the controller/keyboard focus on the ready button.</summary>
+    public void FocusDefault() => _ready.GrabFocus();
+
     public void UpdateFrom(RaceClient client, string hostInfo, string? roomCode, bool canInvite)
     {
+        string[] levels = ["Lett", "Normal", "Vanskelig"];
+        string[] catchUp = ["Litt", "Normal", "Mye"];
+        _choices.Text = Loc.F("Bots: {0}   ·   Innhenting: {1}   ·   Løp: {2}",
+            Loc.T(levels[(int)client.HostBotDifficulty]), Loc.T(catchUp[(int)client.HostCatchUp]), client.HostSeriesLength);
         _roomRow.Visible = roomCode != null;
         _roomCode.Text = Loc.F("Romkode: {0}", roomCode ?? "");
         _invite.Visible = canInvite;

@@ -23,8 +23,19 @@ public partial class MainMenu : CanvasLayer
     /// <summary>Races per championship was changed (1, 3 or 5).</summary>
     public event Action<int>? SeriesLengthChanged;
     public event Action? QuitRequested;
+    public event Action? HowToRequested;
+
+    private Button _play = null!;
+    private Control _panel = null!;
+
+    /// <summary>While a window (settings, how to play) is on top, Tab mustn't wander into the menu behind it.</summary>
+    public void SetInteractive(bool interactive) =>
+        _panel.FocusBehaviorRecursive = interactive ? Control.FocusBehaviorRecursiveEnum.Inherited : Control.FocusBehaviorRecursiveEnum.Disabled;
 
     public string PlayerName => _name.Text.Trim();
+
+    /// <summary>Puts the controller/keyboard focus on "Spill mot bots".</summary>
+    public void FocusDefault() => Callable.From(() => _play.GrabFocus()).CallDeferred();
     public string Address => _address.Text.Trim();
 
     public void Setup(ClientSettings settings)
@@ -32,10 +43,11 @@ public partial class MainMenu : CanvasLayer
         var panel = new PanelContainer
         {
             AnchorLeft = 1f, AnchorRight = 1f, AnchorTop = 0.5f, AnchorBottom = 0.5f,
-            OffsetLeft = -520, OffsetRight = -50, OffsetTop = -420, OffsetBottom = 420,
+            OffsetLeft = -560, OffsetRight = -50, OffsetTop = -430, OffsetBottom = 430,
         };
         panel.Theme = UiTheme.Shared;
         AddChild(panel);
+        _panel = panel;
 
         var margin = new MarginContainer();
         foreach (string side in new[] { "left", "right", "top", "bottom" }) margin.AddThemeConstantOverride($"margin_{side}", 20);
@@ -73,7 +85,8 @@ public partial class MainMenu : CanvasLayer
         int[] lengths = [1, 3, 5];
         layout.AddChild(Choice("Løp:", ["1", "3", "5"], Math.Max(0, Array.IndexOf(lengths, settings.SeriesLength)), index => SeriesLengthChanged?.Invoke(lengths[index])));
 
-        layout.AddChild(MakeButton(Loc.T("Spill mot bots"), () => OfflineRequested?.Invoke()));
+        _play = MakeButton(Loc.T("Spill mot bots"), () => OfflineRequested?.Invoke());
+        layout.AddChild(_play);
         layout.AddChild(MakeButton(Loc.T("Host spill"), () => HostRequested?.Invoke()));
 
         var join = new HBoxContainer();
@@ -84,6 +97,9 @@ public partial class MainMenu : CanvasLayer
 
         var bottom = new HBoxContainer();
         bottom.AddThemeConstantOverride("separation", 10);
+        Button howTo = MakeButton(Loc.T("Slik spiller du"), () => HowToRequested?.Invoke());
+        howTo.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        bottom.AddChild(howTo);
         Button settingsButton = MakeButton(Loc.T("Innstillinger"), () => SettingsRequested?.Invoke());
         settingsButton.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         bottom.AddChild(settingsButton);
@@ -97,6 +113,16 @@ public partial class MainMenu : CanvasLayer
 
         _status = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart, LabelSettings = new LabelSettings { FontSize = 15, FontColor = new Color(1f, 0.75f, 0.4f) } };
         layout.AddChild(_status);
+
+        string version = ProjectSettings.GetSetting("application/config/version", "0").AsString();
+        layout.AddChild(new Label
+        {
+            Text = Loc.F("v{0}  ·  protokoll {1}", version, CrashCade.Net.Protocol.Version),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            LabelSettings = new LabelSettings { FontSize = 12, FontColor = new Color(0.6f, 0.62f, 0.75f) },
+        });
     }
 
     public void SetStatus(string text) => _status.Text = Loc.T(text);

@@ -25,6 +25,9 @@ public sealed class ClientSettings
     public bool ShowFps { get; set; }
     public bool CameraShake { get; set; } = true;
 
+    /// <summary>"Slik spiller du" has been shown before a first race.</summary>
+    public bool SeenHowTo { get; set; }
+
     /// <summary>Races per championship: 1, 3 or 5.</summary>
     public int SeriesLength { get; set; } = 3;
 

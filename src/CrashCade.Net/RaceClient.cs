@@ -60,6 +60,11 @@ public sealed class RaceClient : IRaceSession
     public bool IsLeader => PlayerId != 0 && PlayerId == LeaderId;
     public bool FillWithBots { get; private set; }
     public bool RaceInProgress { get; private set; }
+
+    /// <summary>The host's choices, for the lobby.</summary>
+    public BotDifficulty HostBotDifficulty { get; private set; }
+    public CatchUpLevel HostCatchUp { get; private set; }
+    public int HostSeriesLength { get; private set; } = 1;
     public IReadOnlyList<LobbyPlayer> Players { get; private set; } = [];
     public bool LocalReady => Players.FirstOrDefault(p => p.Id == PlayerId)?.Ready ?? false;
 
@@ -212,6 +217,9 @@ public sealed class RaceClient : IRaceSession
         LeaderId = r.ReadByte();
         FillWithBots = r.ReadBool();
         RaceInProgress = r.ReadBool();
+        HostBotDifficulty = (BotDifficulty)Math.Min(r.ReadByte(), (byte)2);
+        HostCatchUp = (CatchUpLevel)Math.Min(r.ReadByte(), (byte)2);
+        HostSeriesLength = Math.Max((int)r.ReadByte(), 1);
         int count = r.ReadByte();
         var players = new List<LobbyPlayer>(count);
         for (int i = 0; i < count; i++)

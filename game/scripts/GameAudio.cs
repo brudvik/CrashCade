@@ -123,7 +123,7 @@ public partial class GameAudio : Node
     public void Go() => Play2D(_go, -2f);
     public void Lap() => Play2D(_ding, -4f);
     public void Finish() => Play2D(_fanfare, -3f);
-    public void Cheer() => Play2D(_cheer, -5f, 0.95f + _rng.NextSingle() * 0.1f);
+    public void Cheer() => Play2D(_cheer, -1f, 0.95f + _rng.NextSingle() * 0.1f);
 
     public void Impact(Vector3 position, float strength, CrashCade.Sim.HitKind kind)
     {
@@ -150,10 +150,10 @@ public partial class GameAudio : Node
         }
     }
 
-    public void CrossingBell(Vector3 position) => PlayAt(_bell, position, -6f);
+    public void CrossingBell(Vector3 position) => PlayAt(_bell, position, -3f);
     public void TrainHorn(Vector3 position) => PlayAt(_horn, position, -2f);
     public void Marbles(Vector3 position) => PlayAt(_rattle, position, -3f, 0.9f + _rng.NextSingle() * 0.2f);
-    public void Spring(Vector3 position) => PlayAt(_boing, position, -1f, 0.75f);
+    public void Spring(Vector3 position) => PlayAt(_boing, position, -4f, 0.75f);
     /// <summary>The logo slamming in: a crash and a springy boing.</summary>
     public void IntroHit()
     {
@@ -182,8 +182,8 @@ public partial class GameAudio : Node
         if (!_music.Playing) _music.Play();
     }
 
-    public void Pickup() => Play2D(_pickup, -6f);
-    public void BallHit(Vector3 position) => PlayAt(_boing, position, 0f, 0.55f);
+    public void Pickup() => Play2D(_pickup, 0f);
+    public void BallHit(Vector3 position) => PlayAt(_boing, position, -3f, 0.55f);
 
     public void Boost(Vector3 position) => PlayAt(_whoosh, position, -2f, 0.95f + _rng.NextSingle() * 0.1f);
 

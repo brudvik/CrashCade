@@ -54,7 +54,9 @@ public partial class SettingsPanel : CanvasLayer
 
         layout.AddChild(new Label { Text = Loc.T("INNSTILLINGER"), HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = UiTheme.Shout(48, UiTheme.Gold, comic: true) });
 
-        _tabs = new TabContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        layout.AddChild(SmallLabel(Loc.T("Tab / piltaster: flytt   ·   Enter: velg   ·   PgUp / PgDn: bytt fane   ·   Esc: lukk")));
+
+        _tabs = new TabContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, TabFocusMode = Control.FocusModeEnum.All };
         layout.AddChild(_tabs);
         AddTab(GeneralTab(), "Generelt");
         AddTab(SoundTab(), "Lyd");
@@ -70,10 +72,21 @@ public partial class SettingsPanel : CanvasLayer
             Closed?.Invoke();
         };
         layout.AddChild(close);
+        Callable.From(() => close.GrabFocus()).CallDeferred();
     }
 
     public override void _Input(InputEvent e)
     {
+        // PgUp / PgDn switch tabs from anywhere in the window.
+        if (_capturing == null && e is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Pagedown or Key.Pageup } page)
+        {
+            int count = _tabs.GetTabCount();
+            _tabs.CurrentTab = (_tabs.CurrentTab + (page.Keycode == Key.Pagedown ? 1 : count - 1)) % count;
+            _tabs.GetTabBar().GrabFocus();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (_capturing is not { } capture || e is not InputEventKey { Pressed: true, Echo: false } key) return;
         GetViewport().SetInputAsHandled();
         _capturing = null;
@@ -174,7 +187,7 @@ public partial class SettingsPanel : CanvasLayer
             grid.AddChild(new Label { Text = Loc.T(label), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
             for (int slot = 0; slot < 2; slot++)
             {
-                var button = new Button { CustomMinimumSize = new Vector2(170, 36), FocusMode = Control.FocusModeEnum.None };
+                var button = new Button { CustomMinimumSize = new Vector2(170, 36) };
                 button.AddThemeFontSizeOverride("font_size", 18);
                 (string, int, Button) entry = (action, slot, button);
                 button.Pressed += () =>
@@ -191,7 +204,7 @@ public partial class SettingsPanel : CanvasLayer
 
         RefreshKeys();
 
-        var reset = new Button { Text = Loc.T("Standardtaster"), SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin, FocusMode = Control.FocusModeEnum.None };
+        var reset = new Button { Text = Loc.T("Standardtaster"), SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin };
         reset.Pressed += () =>
         {
             GameAudio.Instance?.Click();
@@ -273,7 +286,7 @@ public partial class SettingsPanel : CanvasLayer
     /// <summary>An on/off button that says which it is ("PÅ" / "AV").</summary>
     private Button Toggle(bool value, Action<bool> set)
     {
-        var toggle = new Button { ToggleMode = true, ButtonPressed = value, FocusMode = Control.FocusModeEnum.None, CustomMinimumSize = new Vector2(130, 36) };
+        var toggle = new Button { ToggleMode = true, ButtonPressed = value, CustomMinimumSize = new Vector2(130, 36) };
         StyleBox normal = UiTheme.Shared.GetStylebox("normal", "Button");
         toggle.AddThemeStyleboxOverride("pressed", normal);
         toggle.AddThemeStyleboxOverride("hover_pressed", UiTheme.Shared.GetStylebox("hover", "Button"));
@@ -296,7 +309,7 @@ public partial class SettingsPanel : CanvasLayer
 
     private HSlider Volume(float value, Action<float> set)
     {
-        var slider = new HSlider { MinValue = 0, MaxValue = 1, Step = 0.05, Value = value, FocusMode = Control.FocusModeEnum.None };
+        var slider = new HSlider { MinValue = 0, MaxValue = 1, Step = 0.05, Value = value };
         slider.ValueChanged += v =>
         {
             set((float)v);
