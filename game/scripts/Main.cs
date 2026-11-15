@@ -286,8 +286,19 @@ public partial class Main : Node3D
             _lastLaps = 0;
         }
 
-        _audio.SyncCars(_visuals.Visuals, _visuals.VisualOf(local));
-        _audio.UpdateCars(delta);
+        // The results screen is calm: no engines, boosts or crash cues.
+        bool resultsShowing = session.View?.Phase == RacePhase.Finished;
+        _visuals.Quiet = resultsShowing;
+        _playroom.Props.Quiet = resultsShowing;
+        if (resultsShowing)
+        {
+            _audio.StopCars();
+        }
+        else
+        {
+            _audio.SyncCars(_visuals.Visuals, _visuals.VisualOf(local));
+            _audio.UpdateCars(delta);
+        }
         PlayRaceCues(session.View!, local);
 
         IRaceView view = session.View!;
@@ -464,7 +475,7 @@ public partial class Main : Node3D
     /// <summary>Sounds and comic words for what happened to the cars this tick: gifts, items, the ball, marbles.</summary>
     private void ReactToCarEvents()
     {
-        if (_session?.World is not { } world) return;
+        if (_session?.World is not { } world || _session.View?.Phase == RacePhase.Finished) return;
         foreach (RaceCar car in _session.Cars)
         {
             CarEvents events = car.State.Events;
@@ -628,6 +639,7 @@ public partial class Main : Node3D
     /// <summary>Menu and lobby: the camera frames the podium, where your car (or everyone's) is on show.</summary>
     private void ShowcaseCamera(float delta)
     {
+        _playroom.Props.Quiet = false;
         _playroom.Props.Update(null, 0f, delta);
         _visuals.Clear();
         _audio.StopCars();

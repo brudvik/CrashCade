@@ -25,6 +25,9 @@ public partial class RaceVisuals : Node3D
 
     public IReadOnlyList<CarVisual> Visuals => _visuals;
 
+    /// <summary>On the results screen: no comic shouts, impact sounds or boost cues from cars still rolling around.</summary>
+    public bool Quiet { get; set; }
+
     public void Setup(Effects effects, SkidMarks skids, Playroom playroom)
     {
         _effects = effects;
@@ -46,10 +49,14 @@ public partial class RaceVisuals : Node3D
             visual.Build(Palette.Car(session.ColorIndexOf(car)), car.Name);
             visual.Impact += (position, strength, kind) =>
             {
+                if (Quiet) return;
                 _effects.Shout(position, strength, kind);
                 Impact?.Invoke(position, strength, kind);
             };
-            visual.BoostStarted += v => BoostStarted?.Invoke(v);
+            visual.BoostStarted += v =>
+            {
+                if (!Quiet) BoostStarted?.Invoke(v);
+            };
             AddChild(visual);
             _visuals.Add(visual);
         }

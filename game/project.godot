@@ -16,8 +16,7 @@ config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://assets/logo/crashcade-ikon.png"
 config/windows_native_icon="res://assets/logo/crashcade-ikon.ico"
 boot_splash/bg_color=Color(0.09, 0.06, 0.17, 1)
-boot_splash/image="res://assets/logo/crashcade-logo.png"
-boot_splash/fullsize=false
+boot_splash/show_image=false
 
 [display]
 

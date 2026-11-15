@@ -178,6 +178,8 @@ public static class Loc
 
         // In the world
         ["SPRETT!"] = "SPRING!",
+        ["KRASJ!"] = "CRASH!",
+        ["JIPPI!"] = "WOOHOO!",
         ["SLIPSTRØM!"] = "SLIPSTREAM!",
         ["EVENTYR"] = "STORIES",
 

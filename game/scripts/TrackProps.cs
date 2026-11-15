@@ -93,6 +93,9 @@ public partial class TrackProps : Node3D
         AddChild(_ballWarning);
     }
 
+    /// <summary>No crossing bells or train horn (the results screen).</summary>
+    public bool Quiet { get; set; }
+
     /// <summary>After a language change.</summary>
     public void RefreshTexts()
     {
@@ -376,7 +379,7 @@ public partial class TrackProps : Node3D
         }
 
         Vector3 soundAt = _crossing.GlobalPosition;
-        if (active)
+        if (active && !Quiet)
         {
             _bellTimer -= delta;
             if (_bellTimer <= 0f)
@@ -386,7 +389,7 @@ public partial class TrackProps : Node3D
             }
         }
 
-        if (train.Phase == TrainPhase.Closed && _lastPhase != TrainPhase.Closed) GameAudio.Instance?.TrainHorn(soundAt);
+        if (train.Phase == TrainPhase.Closed && _lastPhase != TrainPhase.Closed && !Quiet) GameAudio.Instance?.TrainHorn(soundAt);
         _lastPhase = train.Phase;
     }
 

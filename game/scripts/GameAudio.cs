@@ -157,8 +157,29 @@ public partial class GameAudio : Node
     /// <summary>The logo slamming in: a crash and a springy boing.</summary>
     public void IntroHit()
     {
-        Play2D(_crash, -4f, 1.1f);
-        Play2D(_boing, -6f, 0.9f);
+        Play2D(_crash, -3f, 1.05f);
+        Play2D(_boing, -6f, 0.85f);
+    }
+
+    /// <summary>The rush before the logo lands.</summary>
+    public void IntroWhoosh() => Play2D(_whoosh, -4f, 1.25f);
+
+    /// <summary>The toy car bonking into the logo.</summary>
+    public void IntroBonk()
+    {
+        Play2D(_bonk, -2f, 1.2f);
+        Play2D(_boing, -8f, 1.3f);
+    }
+
+    /// <summary>A sparkle as the shine sweeps over the logo.</summary>
+    public void IntroShine() => Play2D(_ding, -9f, 1.5f);
+
+    /// <summary>Holds the music back (the intro starts it on the impact).</summary>
+    public void StopMusic() => _music.Stop();
+
+    public void StartMusic()
+    {
+        if (!_music.Playing) _music.Play();
     }
 
     public void Pickup() => Play2D(_pickup, -6f);
