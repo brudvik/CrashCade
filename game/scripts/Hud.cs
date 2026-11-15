@@ -6,7 +6,8 @@ namespace CrashCade.Game;
 
 /// <summary>
 /// The race HUD in cartoon style: a bouncy position badge (gold/silver/bronze), lap counter, big comic
-/// countdown, "LAST LAP" banner, drift/boost meter, minimap and the results panel.
+/// countdown, "LAST LAP" banner, minimap and the results panel. Bottom centre is the driving cluster: speed,
+/// the stored boosts (up to three), the boost meter and the drift meter; a new boost is announced mid-screen.
 /// </summary>
 public partial class Hud : CanvasLayer
 {
@@ -19,6 +20,14 @@ public partial class Hud : CanvasLayer
     private Label _lap = null!;
     private Label _times = null!;
     private Label _speed = null!;
+    private Label _speedUnit = null!;
+    private readonly Panel[] _boostSlots = new Panel[CarState.MaxBoostCharges];
+    private StyleBoxFlat _slotFull = null!;
+    private StyleBoxFlat _slotEmpty = null!;
+    private Label _boostKey = null!;
+    private Panel _boostMeter = null!;
+    private ColorRect _boostFill = null!;
+    private int _shownCharges = -1;
     private Label _center = null!;
     private Label _subCenter = null!;
     private Panel _driftMeter = null!;
@@ -39,16 +48,17 @@ public partial class Hud : CanvasLayer
     public event Action? MenuRequested;
     private Label _breakdown = null!;
     private Minimap _minimap = null!;
-    private PanelContainer _itemSlot = null!;
-    private Label _itemName = null!;
+    private readonly Panel[] _giftSlots = new Panel[CarState.MaxItems];
+    private readonly ItemKind[] _shownGifts = [ItemKind.None, ItemKind.None, ItemKind.None];
+    private bool _giftsShown;
+    private Label _giftKey = null!;
+    private VBoxContainer _notices = null!;
     private Label _catchUp = null!;
     private Panel _slipMeter = null!;
     private ColorRect _slipFill = null!;
-    private ItemKind _shownItem;
     private Label _help = null!;
     private Label _points = null!;
     private int _shownPoints = -1;
-    private Label _itemHint = null!;
     private int _keysVersion = -1;
 
     private int _shownPosition;
@@ -72,14 +82,6 @@ public partial class Hud : CanvasLayer
         _points = new Label { Position = new Vector2(132, 88), LabelSettings = UiTheme.Shout(22, UiTheme.Gold) };
         AddChild(_points);
 
-        _speed = new Label
-        {
-            AnchorLeft = 1, AnchorRight = 1, AnchorTop = 1, AnchorBottom = 1,
-            OffsetLeft = -300, OffsetRight = -28, OffsetTop = -96, OffsetBottom = -24,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            LabelSettings = UiTheme.Shout(46, Colors.White, comic: true),
-        };
-        AddChild(_speed);
 
         _minimap = new Minimap
         {
@@ -91,26 +93,35 @@ public partial class Hud : CanvasLayer
         _center = CenteredLabel(UiTheme.Shout(150, Colors.White, comic: true), -330, -130);
         _subCenter = CenteredLabel(UiTheme.Shout(34, UiTheme.Gold), -130, -80);
 
+        // Key hints along the top, clear of the driving cluster at the bottom.
         _help = new Label
         {
-            LabelSettings = new LabelSettings { Font = UiTheme.Body, FontSize = 15, OutlineSize = 5, OutlineColor = UiTheme.Ink, FontColor = new Color(1, 1, 1, 0.9f) },
-            AnchorTop = 1, AnchorBottom = 1, OffsetTop = -50, OffsetLeft = 24,
+            LabelSettings = new LabelSettings { Font = UiTheme.Body, FontSize = 14, OutlineSize = 5, OutlineColor = UiTheme.Ink, FontColor = new Color(1, 1, 1, 0.85f) },
+            AnchorLeft = 0.5f, AnchorRight = 0.5f, OffsetLeft = -460, OffsetRight = 460, OffsetTop = 4,
+            HorizontalAlignment = HorizontalAlignment.Center,
         };
         AddChild(_help);
 
-        BuildDriftMeter();
+        BuildDriveCluster();
         BuildItemSlot();
         BuildResults();
     }
 
-    public void SetTrack(Track track) => _minimap.SetTrack(track);
+    public void SetTrack(Track track)
+    {
+        _trackId = track.Id;
+        _minimap.SetTrack(track);
+    }
+
+    private TrackId _trackId;
 
     public void UpdateFrom(IRaceView race, RaceCar player, IRaceSession session)
     {
         UpdateRematchButton(session);
         if (_keysVersion != GameInput.Version) RefreshKeyHints();
         CarState s = player.State;
-        _speed.Text = Loc.F("{0} KM/T", Mathf.RoundToInt(s.Velocity.Length() * 3.6f));
+        _speed.Text = Mathf.RoundToInt(s.Velocity.Length() * 3.6f).ToString();
+        _speed.LabelSettings.FontColor = s.BoostTime > 0f ? new Color(1f, 0.75f, 0.3f) : Colors.White;
 
         int count = race.Standings().Count;
         int position = StablePosition(race.PositionOf(player));
@@ -131,57 +142,285 @@ public partial class Hud : CanvasLayer
         UpdatePoints(player);
         UpdateCenterText(race, player, position);
         UpdateDriftMeter(player);
+        UpdateBoosts(player);
         UpdateItemSlot(player);
         UpdateResults(race, player, session);
         _minimap.UpdateDots(session, player);
     }
 
-    private void BuildDriftMeter()
+    /// <summary>
+    /// Bottom centre, from the bottom up: the boost meter, the speed, the three boost slots with the key to fire
+    /// them, and the drift meter (only while drifting). The mid-screen notice for a new boost sits below the car.
+    /// </summary>
+    private void BuildDriveCluster()
     {
-        var style = new StyleBoxFlat { BgColor = new Color(0.08f, 0.06f, 0.14f, 0.85f), BorderColor = UiTheme.Ink };
-        style.SetCornerRadiusAll(12);
-        style.SetBorderWidthAll(4);
-        _driftMeter = new Panel
+        Panel Meter(float left, float right, float top, float bottom, int radius, out ColorRect fill)
+        {
+            var style = new StyleBoxFlat { BgColor = new Color(0.08f, 0.06f, 0.14f, 0.85f), BorderColor = UiTheme.Ink };
+            style.SetCornerRadiusAll(radius);
+            style.SetBorderWidthAll(4);
+            var meter = new Panel
+            {
+                AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 1, AnchorBottom = 1,
+                OffsetLeft = left, OffsetRight = right, OffsetTop = top, OffsetBottom = bottom,
+                ClipContents = true,
+            };
+            meter.AddThemeStyleboxOverride("panel", style);
+            AddChild(meter);
+            fill = new ColorRect { AnchorBottom = 1, OffsetLeft = 4, OffsetTop = 4, OffsetBottom = -4 };
+            meter.AddChild(fill);
+            return meter;
+        }
+
+        _boostMeter = Meter(-190, 190, -46, -18, 12, out _boostFill);
+        _boostFill.Color = new Color(1f, 0.5f, 0.15f);
+        _boostMeter.AddChild(new Label
+        {
+            Text = Loc.T("BOOST"),
+            AnchorRight = 1, AnchorBottom = 1,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            LabelSettings = UiTheme.Shout(16, Colors.White),
+        });
+
+        _speed = new Label
         {
             AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 1, AnchorBottom = 1,
-            OffsetLeft = -170, OffsetRight = 170, OffsetTop = -112, OffsetBottom = -86,
-            ClipContents = true,
+            OffsetLeft = -220, OffsetRight = 40, OffsetTop = -128, OffsetBottom = -44,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            LabelSettings = UiTheme.Shout(76, Colors.White, comic: true),
         };
-        _driftMeter.AddThemeStyleboxOverride("panel", style);
-        AddChild(_driftMeter);
-        _driftFill = new ColorRect { AnchorBottom = 1, OffsetLeft = 4, OffsetTop = 4, OffsetBottom = -4 };
-        _driftMeter.AddChild(_driftFill);
+        AddChild(_speed);
+        _speedUnit = new Label
+        {
+            Text = Loc.T("KM/T"),
+            AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 1, AnchorBottom = 1,
+            OffsetLeft = 48, OffsetRight = 200, OffsetTop = -100, OffsetBottom = -56,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            LabelSettings = UiTheme.Shout(26, new Color(0.85f, 0.88f, 1f)),
+        };
+        AddChild(_speedUnit);
+
+        _slotFull = new StyleBoxFlat { BgColor = new Color(1f, 0.58f, 0.15f), BorderColor = UiTheme.Ink };
+        _slotFull.SetCornerRadiusAll(10);
+        _slotFull.SetBorderWidthAll(4);
+        _slotEmpty = new StyleBoxFlat { BgColor = new Color(0.08f, 0.06f, 0.14f, 0.7f), BorderColor = new Color(0.45f, 0.45f, 0.55f) };
+        _slotEmpty.SetCornerRadiusAll(10);
+        _slotEmpty.SetBorderWidthAll(3);
+        for (int i = 0; i < _boostSlots.Length; i++)
+        {
+            float left = 60 + i * 82;
+            var slot = new Panel
+            {
+                AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 1, AnchorBottom = 1,
+                OffsetLeft = left, OffsetRight = left + 74, OffsetTop = -192, OffsetBottom = -146,
+            };
+            slot.AddThemeStyleboxOverride("panel", _slotEmpty);
+            slot.AddChild(new Label
+            {
+                Text = "\u00bb",
+                AnchorRight = 1, AnchorBottom = 1,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                LabelSettings = UiTheme.Shout(38, Colors.White, comic: true),
+                Visible = false,
+            });
+            AddChild(slot);
+            _boostSlots[i] = slot;
+        }
+
+        _boostKey = SlotCaption(60, 60 + 2 * 82 + 74);
+
+        for (int i = 0; i < _giftSlots.Length; i++)
+        {
+            float left = -360 + i * 98;
+            var slot = new Panel
+            {
+                AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 1, AnchorBottom = 1,
+                OffsetLeft = left, OffsetRight = left + 90, OffsetTop = -192, OffsetBottom = -146,
+            };
+            slot.AddThemeStyleboxOverride("panel", _slotEmpty);
+            slot.AddChild(new Label
+            {
+                AnchorRight = 1, AnchorBottom = 1,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                LabelSettings = UiTheme.Shout(17, Colors.White),
+            });
+            AddChild(slot);
+            _giftSlots[i] = slot;
+        }
+
+        _giftKey = SlotCaption(-360, -360 + 2 * 98 + 90);
+
+        _driftMeter = Meter(-150, 150, -222, -200, 10, out _driftFill);
+
+        // Mid-screen notices below the car: newest on top, at most three at a time.
+        _notices = new VBoxContainer
+        {
+            AnchorLeft = 0, AnchorRight = 1, AnchorTop = 0.5f, AnchorBottom = 0.5f,
+            OffsetTop = 100, OffsetBottom = 330,
+            Alignment = BoxContainer.AlignmentMode.Begin,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _notices.AddThemeConstantOverride("separation", -6);
+        AddChild(_notices);
     }
 
-    /// <summary>The carried gift (bottom left), the catch-up tailwind (above the speed) and the slipstream meter.</summary>
+    /// <summary>The key hint under a row of slots.</summary>
+    private Label SlotCaption(float left, float right)
+    {
+        var label = new Label
+        {
+            AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 1, AnchorBottom = 1,
+            OffsetLeft = left, OffsetRight = right, OffsetTop = -144, OffsetBottom = -122,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            LabelSettings = UiTheme.Shout(16, new Color(0.85f, 0.88f, 1f)),
+        };
+        AddChild(label);
+        return label;
+    }
+
+    /// <summary>A mid-screen notice: pops in, holds a moment and fades. They stack, newest on top, at most three.</summary>
+    private void Notice(string text, Color color)
+    {
+        var label = new Label
+        {
+            Text = text,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            LabelSettings = UiTheme.Shout(text.Length > 16 ? 44 : 58, color, comic: true),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _notices.AddChild(label);
+        _notices.MoveChild(label, 0);
+        while (_notices.GetChildCount() > 3)
+        {
+            Node oldest = _notices.GetChild(_notices.GetChildCount() - 1);
+            _notices.RemoveChild(oldest);
+            oldest.QueueFree();
+        }
+
+        Callable.From(() => Pop(label, 1.5f)).CallDeferred();
+        Tween tween = label.CreateTween();
+        tween.TweenInterval(1.3f);
+        tween.TweenProperty(label, "modulate:a", 0f, 0.35f);
+        tween.TweenCallback(Callable.From(label.QueueFree));
+    }
+
+    /// <summary>Drove through a gift box with no room for another gift (called by the game from the car's events).</summary>
+    public void ItemStoreFull() => Notice(Loc.T("GAVELAGERET ER FULLT!"), new Color(1f, 0.55f, 0.5f));
+
+    private static string GiftName(ItemKind item) => Loc.T(item switch
+    {
+        ItemKind.Marbles => "KLINKEKULER",
+        ItemKind.Spring => "FJÆRSPRETT",
+        ItemKind.Turbo => "TURBO",
+        ItemKind.Joker => "JOKER",
+        _ => "",
+    });
+
+    private static string GiftShortName(ItemKind item) => Loc.T(item switch
+    {
+        ItemKind.Marbles => "KULER",
+        ItemKind.Spring => "FJÆR",
+        ItemKind.Turbo => "TURBO",
+        ItemKind.Joker => "JOKER",
+        _ => "",
+    });
+
+    private static Color GiftColor(ItemKind item) => item switch
+    {
+        ItemKind.Marbles => new Color(0.3f, 0.6f, 1f),
+        ItemKind.Spring => new Color(0.4f, 0.8f, 0.3f),
+        ItemKind.Joker => new Color(0.7f, 0.35f, 0.95f),
+        _ => new Color(1f, 0.58f, 0.15f),
+    };
+
+    /// <summary>The three gift slots (the next one used on the left, with a gold rim) and a notice for each new gift.</summary>
+    private void UpdateGifts(RaceCar player)
+    {
+        CarState s = player.State;
+        int count = s.ItemCount;
+        int shownCount = _shownGifts.Count(g => g != ItemKind.None);
+        bool changed = false;
+        for (int i = 0; i < _giftSlots.Length; i++) changed |= s.ItemAt(i) != _shownGifts[i];
+        if (!changed && _giftsShown) return;
+
+        if (_giftsShown && count > shownCount)
+        {
+            ItemKind newest = s.ItemAt(count - 1);
+            string text = GiftName(newest) + "!";
+            if (count == _giftSlots.Length) text += "  " + Loc.T("(FULLT)");
+            Notice(text, GiftColor(newest).Lightened(0.35f));
+        }
+
+        for (int i = 0; i < _giftSlots.Length; i++)
+        {
+            ItemKind item = s.ItemAt(i);
+            Panel slot = _giftSlots[i];
+            if (item == ItemKind.None)
+            {
+                slot.AddThemeStyleboxOverride("panel", _slotEmpty);
+            }
+            else
+            {
+                var style = new StyleBoxFlat { BgColor = GiftColor(item), BorderColor = i == 0 ? UiTheme.Gold : UiTheme.Ink };
+                style.SetCornerRadiusAll(10);
+                style.SetBorderWidthAll(i == 0 ? 5 : 4);
+                slot.AddThemeStyleboxOverride("panel", style);
+            }
+
+            slot.GetChild<Label>(0).Text = GiftShortName(item);
+            if (_giftsShown && item != ItemKind.None && i >= shownCount) Pop(slot, 1.4f);
+            _shownGifts[i] = item;
+        }
+
+        _giftsShown = true;
+    }
+
+    /// <summary>A drift or slipstream was earned with the store full (called by the game from the car's events).</summary>
+    public void BoostWasted() => Notice(Loc.T("BOOSTLAGERET ER FULLT!"), new Color(1f, 0.55f, 0.5f));
+
+    private void UpdateBoosts(RaceCar player)
+    {
+        CarState s = player.State;
+        int charges = Math.Clamp(s.BoostCharges, 0, _boostSlots.Length);
+        if (_shownCharges >= 0 && charges > _shownCharges)
+        {
+            int added = charges - _shownCharges;
+            string text = Loc.F("BOOST +{0}!", added);
+            if (charges == _boostSlots.Length) text += "  " + Loc.T("(FULLT)");
+            Notice(text, s.LastBoostTier >= 2 ? Tier2 : Tier1);
+        }
+
+        if (charges != _shownCharges)
+        {
+            for (int i = 0; i < _boostSlots.Length; i++)
+            {
+                bool full = i < charges;
+                _boostSlots[i].AddThemeStyleboxOverride("panel", full ? _slotFull : _slotEmpty);
+                _boostSlots[i].GetChild<Label>(0).Visible = full;
+                if (full && _shownCharges >= 0 && i >= _shownCharges) Pop(_boostSlots[i], 1.4f);
+            }
+
+            _shownCharges = charges;
+        }
+
+        float most = Mathf.Max(player.Params.BoostChargeTime * CarState.MaxBoostCharges, 0.01f);
+        float fill = Mathf.Clamp(s.BoostTime / most, 0f, 1f);
+        _boostFill.AnchorRight = fill;
+        _boostFill.OffsetRight = -4f * (1f - fill);
+        _boostMeter.Modulate = s.BoostTime > 0f ? Colors.White : new Color(1, 1, 1, 0.55f);
+    }
+
+    /// <summary>The catch-up tailwind (bottom right) and the slipstream meter.</summary>
     private void BuildItemSlot()
     {
-        var style = new StyleBoxFlat { BgColor = new Color(0.08f, 0.06f, 0.14f, 0.85f), BorderColor = UiTheme.Ink };
-        style.SetCornerRadiusAll(16);
-        style.SetBorderWidthAll(5);
-        style.ContentMarginLeft = 18;
-        style.ContentMarginRight = 18;
-        style.ContentMarginTop = 6;
-        style.ContentMarginBottom = 8;
-        _itemSlot = new PanelContainer
-        {
-            AnchorTop = 1, AnchorBottom = 1,
-            OffsetLeft = 24, OffsetTop = -150, OffsetBottom = -70,
-            Visible = false,
-        };
-        _itemSlot.AddThemeStyleboxOverride("panel", style);
-        AddChild(_itemSlot);
-        var column = new VBoxContainer();
-        _itemSlot.AddChild(column);
-        _itemName = new Label { LabelSettings = UiTheme.Shout(34, UiTheme.Gold, comic: true) };
-        column.AddChild(_itemName);
-        _itemHint = new Label { LabelSettings = UiTheme.Shout(15, new Color(0.85f, 0.88f, 1f)) };
-        column.AddChild(_itemHint);
-
         _catchUp = new Label
         {
             AnchorLeft = 1, AnchorRight = 1, AnchorTop = 1, AnchorBottom = 1,
-            OffsetLeft = -300, OffsetRight = -30, OffsetTop = -130, OffsetBottom = -96,
+            OffsetLeft = -340, OffsetRight = -30, OffsetTop = -64, OffsetBottom = -26,
             HorizontalAlignment = HorizontalAlignment.Right,
             LabelSettings = UiTheme.Shout(24, new Color(0.45f, 0.9f, 1f)),
         };
@@ -193,7 +432,7 @@ public partial class Hud : CanvasLayer
         _slipMeter = new Panel
         {
             AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 1, AnchorBottom = 1,
-            OffsetLeft = -110, OffsetRight = 110, OffsetTop = -78, OffsetBottom = -64,
+            OffsetLeft = -110, OffsetRight = 110, OffsetTop = -250, OffsetBottom = -232,
             ClipContents = true,
             Visible = false,
         };
@@ -213,27 +452,7 @@ public partial class Hud : CanvasLayer
     private void UpdateItemSlot(RaceCar player)
     {
         CarState s = player.State;
-        if (s.Item != _shownItem)
-        {
-            _shownItem = s.Item;
-            _itemSlot.Visible = s.Item != ItemKind.None;
-            _itemName.Text = Loc.T(s.Item switch
-            {
-                ItemKind.Marbles => "KLINKEKULER",
-                ItemKind.Spring => "FJÆRSPRETT",
-                ItemKind.Turbo => "TURBO!",
-                ItemKind.Joker => "JOKER!",
-                _ => "",
-            });
-            _itemName.LabelSettings.FontColor = s.Item switch
-            {
-                ItemKind.Marbles => new Color(0.55f, 0.8f, 1f),
-                ItemKind.Spring => new Color(0.6f, 1f, 0.45f),
-                ItemKind.Joker => new Color(0.85f, 0.5f, 1f),
-                _ => UiTheme.Gold,
-            };
-            if (s.Item != ItemKind.None) Pop(_itemSlot, 1.3f);
-        }
+        UpdateGifts(player);
 
         int bonus = Mathf.RoundToInt(s.CatchUp * 100f);
         _catchUp.Text = bonus >= 2 && !player.Finished ? Loc.F("MEDVIND +{0} %", bonus) : "";
@@ -327,7 +546,7 @@ public partial class Hud : CanvasLayer
         switch (race.Phase)
         {
             case RacePhase.Countdown when race.CountdownRemaining > 3f:
-                center = Loc.T("LEKEROMMET");
+                center = Loc.T(_trackId == TrackId.Kitchen ? "KJØKKENET" : "LEKEROMMET");
                 sub = Loc.T("Gjør deg klar!");
                 color = UiTheme.Accent;
                 break;
@@ -369,13 +588,11 @@ public partial class Hud : CanvasLayer
     {
         CarState s = player.State;
         CarParams p = player.Params;
-        _driftMeter.Visible = s.Drifting || s.BoostTime > 0f;
-        float fill = s.Drifting ? Mathf.Clamp(s.DriftTime / p.DriftTier2Time, 0f, 1f) : s.BoostTime / Mathf.Max(p.BoostDurationTier2, 0.01f);
+        _driftMeter.Visible = s.Drifting;
+        float fill = Mathf.Clamp(s.DriftTime / p.DriftTier2Time, 0f, 1f);
         _driftFill.AnchorRight = fill;
         _driftFill.OffsetRight = -4f * (1f - fill);
-        _driftFill.Color = s.Drifting
-            ? s.DriftTier(p) switch { 2 => Tier2, 1 => Tier1, _ => Tier0 }
-            : new Color(1f, 0.45f, 0.2f);
+        _driftFill.Color = s.DriftTier(p) switch { 2 => Tier2, 1 => Tier1, _ => Tier0 };
     }
 
     private void UpdateResults(IRaceView race, RaceCar player, IRaceSession session)
@@ -383,6 +600,13 @@ public partial class Hud : CanvasLayer
         bool finished = race.Phase == RacePhase.Finished;
         _results.Visible = finished;
         _speed.Visible = !finished;
+        _speedUnit.Visible = !finished;
+        _boostMeter.Visible = !finished;
+        _boostKey.Visible = !finished;
+        _giftKey.Visible = !finished;
+        _notices.Visible = !finished;
+        foreach (Panel slot in _giftSlots) slot.Visible = !finished;
+        foreach (Panel slot in _boostSlots) slot.Visible = !finished;
         _minimap.Visible = !finished;
         _lap.Visible = !finished;
         _times.Visible = !finished;
@@ -526,15 +750,17 @@ public partial class Hud : CanvasLayer
     {
         _keysVersion = GameInput.Version;
         _help.Text = Loc.F(
-            "{0} gass   {1} brems   {2}/{3} styr   {4} drift (eller brems + sving)   {5} bruk gave\n{6} tilbake på banen   M musikk   F3 FPS   Esc pause   •   Håndkontroller: RT/LT, venstre stikke, RB drift, X gave, Start pause",
+            "{0} gass   {1} brems   {2}/{3} styr   {4} drift   {7} boost   {5} gave   {6} tilbake på banen   Esc pause\nHåndkontroller: RT gass · LT brems · stikke styr · RB drift · LB boost · X gave · Start pause",
             GameInput.Describe(GameInput.Accelerate),
             GameInput.Describe(GameInput.Brake),
             GameInput.Describe(GameInput.SteerLeft),
             GameInput.Describe(GameInput.SteerRight),
             GameInput.Describe(GameInput.Drift),
             GameInput.Describe(GameInput.UseItem),
-            GameInput.Describe(GameInput.ResetCar));
-        _itemHint.Text = Loc.F("{0}: bruk", GameInput.Describe(GameInput.UseItem).Replace("/", " / ") + " / X");
+            GameInput.Describe(GameInput.ResetCar),
+            GameInput.Describe(GameInput.Boost));
+        _boostKey.Text = Loc.F("BOOST  ·  {0} / LB", GameInput.Describe(GameInput.Boost).Replace("/", " / "));
+        _giftKey.Text = Loc.F("GAVER  ·  {0} / X", GameInput.Describe(GameInput.UseItem).Replace("/", " / "));
     }
 
     /// <summary>A quick scale bounce for UI elements.</summary>

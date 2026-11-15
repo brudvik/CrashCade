@@ -31,6 +31,8 @@ public partial class Main : Node3D
     private Track _menuTrack = null!;
     private RaceVisuals _visuals = null!;
     private Playroom _playroom = null!;
+    private TrackId _sceneTrack;
+    private bool _autoDrifting;
     private Effects _effects = null!;
     private SpeedLines _speedLines = null!;
     private Showcase _showcase = null!;
@@ -86,15 +88,12 @@ public partial class Main : Node3D
         _audio = new GameAudio { Name = "Audio" };
         AddChild(_audio);
         _tuningParams = TuningStore.Load();
-        _menuTrack = TrackLayouts.Toybox();
         _autopilot = HasArg("--autopilot");
         _autoReady = HasArg("--ready");
 
         AddChild(CreateEnvironment());
         AddChild(CreateSun());
-        _playroom = new Playroom { Name = "Playroom" };
-        AddChild(_playroom);
-        _playroom.Build(_menuTrack);
+        ShowTrack(SelectedTrack());
 
         _effects = new Effects { Name = "Effects" };
         AddChild(_effects);
@@ -110,6 +109,7 @@ public partial class Main : Node3D
             if (_session?.LocalCar is { } local && _visuals.VisualOf(local) == visual) _camera.Punch(9f);
         };
         _visuals.Impact += _audio.Impact;
+        _visuals.Splashed += _audio.Splash;
 
         _speedLines = new SpeedLines { Name = "SpeedLines" };
         AddChild(_speedLines);
@@ -187,7 +187,14 @@ public partial class Main : Node3D
         CarInput input = _autopilot && _session.LocalCar is { } car && _session.World is { } world
             ? AutoPilot.Drive(car, world)
             : _pauseMenu != null ? default : GameInput.Read();
-        if (_autopilot && HasArg("--autodrift") && MathF.Abs(input.Steer) > 0.5f) input = input with { Drift = true };
+        if (_autopilot && HasArg("--autodrift"))
+        {
+            // Start a drift in a sharp bit and hold it through the rest of the corner, like a player would.
+            _autoDrifting = MathF.Abs(input.Steer) > (_autoDrifting ? 0.12f : 0.5f);
+            input = input with { Drift = _autoDrifting };
+        }
+
+        if (_autopilot && HasArg("--hold-boosts")) input = input with { Boost = false, UseItem = false };
         _session.Tick(input, Input.IsActionJustPressed(GameInput.ResetCar));
         ReactToCarEvents();
         RunCrashTest();
@@ -254,6 +261,8 @@ public partial class Main : Node3D
         }
         else
         {
+            // The menu shows the track you picked; a lobby shows the host's.
+            ShowTrack(_client is { Players.Count: > 0 } ? _client.HostTrack : SelectedTrack());
             if (_lobby.Visible && _client != null) _lobby.UpdateFrom(_client, HostInfo(), _steamLobby?.RoomCode, _server != null && _steamLobby?.CurrentLobby != null);
             ShowcaseCamera((float)delta);
         }
@@ -274,6 +283,12 @@ public partial class Main : Node3D
         RaceCar local = session.LocalCar!;
 
         _showcase.Clear();
+        if (session.Track is { } raceTrack)
+        {
+            ShowTrack(raceTrack.Id);
+            _hud.SetTrack(raceTrack);
+        }
+
         if (_visuals.Sync(session))
         {
             _camera.Snap(local.State.Position.ToGodot());
@@ -376,6 +391,11 @@ public partial class Main : Node3D
         _menu.CatchUpChanged += level =>
         {
             _settings.CatchUp = level;
+            _settings.Save();
+        };
+        _menu.TrackChanged += track =>
+        {
+            _settings.Track = track;
             _settings.Save();
         };
         _menu.SeriesLengthChanged += length =>
@@ -573,6 +593,10 @@ public partial class Main : Node3D
             bool local = car == _session.LocalCar;
             Vector3 at = _visuals.PositionOf(car);
 
+            if (local && (events & CarEvents.BoostEarned) != 0) _audio.BoostStored();
+            if (local && (events & CarEvents.BoostWasted) != 0) _hud.BoostWasted();
+            if (local && (events & CarEvents.ItemStoreFull) != 0) _hud.ItemStoreFull();
+
             if ((events & CarEvents.ItemPickup) != 0)
             {
                 ItemBoxRow row = world.Track.Features.ItemBoxRows[car.State.LastBox / 16];
@@ -755,7 +779,7 @@ public partial class Main : Node3D
         int laps = int.TryParse(ArgValue("--laps"), out int l) ? Math.Clamp(l, 1, 20) : 3;
         int? seed = int.TryParse(ArgValue("--seed"), out int s) ? s : null;
         ApplyCatchUp();
-        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength());
+        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength(), SelectedTrack());
     }
 
     /// <summary>
@@ -792,7 +816,7 @@ public partial class Main : Node3D
             }, error => _steamNote = JoinLines(ipNote, error));
         }
 
-        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength(),
+        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength(), Track = SelectedTrack(),
             CatchUpLevel = (CatchUpLevel)Math.Clamp(_settings.CatchUp, 0, 2) });
         _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName()) { BotNames = BotName };
         _session = _client;
@@ -987,6 +1011,31 @@ public partial class Main : Node3D
     }
 
     private int SeriesLength() => _settings.SeriesLength is 1 or 3 or 5 ? _settings.SeriesLength : 3;
+
+    /// <summary>The track from the menu, or from <c>--track kitchen|toybox</c> (for tests, not saved).</summary>
+    private TrackId SelectedTrack() => ArgValue("--track") is { } arg && Enum.TryParse(arg, ignoreCase: true, out TrackId id)
+        ? id
+        : TrackLayouts.FromByte((byte)Math.Clamp(_settings.Track, 0, 255));
+
+    /// <summary>Builds the scenery for a track (the playroom or the kitchen) unless it is already showing.</summary>
+    private void ShowTrack(TrackId id)
+    {
+        if (_playroom != null && id == _sceneTrack) return;
+        _sceneTrack = id;
+        _menuTrack = TrackLayouts.Create(id);
+        if (_playroom != null)
+        {
+            RemoveChild(_playroom);
+            _playroom.QueueFree();
+        }
+
+        _playroom = new Playroom { Name = "Playroom" };
+        AddChild(_playroom);
+        _playroom.Build(_menuTrack);
+        _visuals?.SetPlayroom(_playroom);
+        _hud?.SetTrack(_menuTrack);
+        skids?.Clear();
+    }
 
     private BotDifficulty Difficulty() => (BotDifficulty)Math.Clamp(_settings.BotDifficulty, 0, 2);
 

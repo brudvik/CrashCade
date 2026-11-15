@@ -149,6 +149,7 @@ public static class CarPhysics
         s.SkidTime = 0f;
         s.Height = 0f;
         s.VerticalSpeed = 0f;
+        s.FallTime = 0f;
         s.TrackDistance = q.Distance;
         s.Lateral = 0f;
     }
@@ -203,20 +204,9 @@ public static class CarPhysics
     {
         if (awardBoost)
         {
+            // A drift no longer boosts on release: it fills the store (a long drift gives two), and the driver fires them.
             int tier = s.DriftTier(p);
-            float duration = tier switch
-            {
-                2 => p.BoostDurationTier2,
-                1 => p.BoostDurationTier1,
-                _ => 0f,
-            };
-
-            if (duration > 0f)
-            {
-                s.BoostTime = MathF.Max(s.BoostTime, duration);
-                s.LastBoostTier = tier;
-                s.Events |= CarEvents.BoostStarted;
-            }
+            if (tier > 0) s.EarnBoost(tier, tier);
         }
 
         s.Drifting = false;

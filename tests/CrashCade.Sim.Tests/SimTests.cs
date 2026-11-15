@@ -45,7 +45,7 @@ public class CarPhysicsTests
     }
 
     [Fact]
-    public void A_long_drift_pays_out_a_tier_two_boost_on_release()
+    public void A_long_drift_puts_two_boosts_in_store_on_release()
     {
         var p = new CarParams();
         var s = new CarState { Velocity = new Vector2(p.MaxSpeed, 0f) };
@@ -56,8 +56,9 @@ public class CarPhysicsTests
 
         CarPhysics.Step(ref s, new CarInput(1f, 0f, 0f, false, false), p, Dt);
         Assert.False(s.Drifting);
-        Assert.True(s.Events.HasFlag(CarEvents.BoostStarted));
-        Assert.Equal(p.BoostDurationTier2, s.BoostTime, 0.05f);
+        Assert.True(s.Events.HasFlag(CarEvents.BoostEarned));
+        Assert.Equal(2, s.BoostCharges);
+        Assert.Equal(0f, s.BoostTime);
     }
 
     [Fact]
@@ -70,6 +71,7 @@ public class CarPhysicsTests
         CarPhysics.Step(ref s, new CarInput(1f, 0f, 0f, false, false), p, Dt);
 
         Assert.Equal(0f, s.BoostTime);
+        Assert.Equal(0, s.BoostCharges);
     }
 
     [Fact]

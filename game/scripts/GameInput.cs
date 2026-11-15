@@ -12,6 +12,7 @@ public static class GameInput
     public const string SteerRight = "steer_right";
     public const string Drift = "drift";
     public const string UseItem = "use_item";
+    public const string Boost = "boost";
     public const string ResetCar = "reset_car";
     public const string ToggleTuning = "toggle_tuning";
     public const string ToggleMusic = "toggle_music";
@@ -28,6 +29,7 @@ public static class GameInput
         (SteerLeft, "Styr venstre"),
         (SteerRight, "Styr høyre"),
         (Drift, "Drift"),
+        (Boost, "Fyr av boost"),
         (UseItem, "Bruk gave"),
         (ResetCar, "Tilbake på banen"),
     ];
@@ -39,6 +41,7 @@ public static class GameInput
         [SteerLeft] = [Key.A, Key.Left],
         [SteerRight] = [Key.D, Key.Right],
         [Drift] = [Key.Space, Key.Shift],
+        [Boost] = [Key.Q, Key.Enter],
         [UseItem] = [Key.E, Key.Ctrl],
         [ResetCar] = [Key.R],
     };
@@ -66,6 +69,10 @@ public static class GameInput
 
         Add(Drift, 0.5f, DefaultKeys[Drift]);
         AddJoyButton(Drift, JoyButton.RightShoulder);
+
+        Add(Boost, 0.5f, DefaultKeys[Boost]);
+        AddJoyButton(Boost, JoyButton.LeftShoulder);
+        AddJoyButton(Boost, JoyButton.Y);
 
         Add(UseItem, 0.5f, DefaultKeys[UseItem]);
         AddJoyButton(UseItem, JoyButton.X);
@@ -142,6 +149,7 @@ public static class GameInput
         Key.Right => "→",
         Key.Space => Loc.English ? "Space" : "Mellomrom",
         Key.Ctrl => "Ctrl",
+        Key.Enter => "Enter",
         _ => OS.GetKeycodeString(key),
     };
 
@@ -165,7 +173,8 @@ public static class GameInput
         Input.GetActionStrength(Brake),
         Input.GetAxis(SteerLeft, SteerRight),
         Input.IsActionPressed(Drift),
-        Input.IsActionPressed(UseItem));
+        Input.IsActionPressed(UseItem),
+        Input.IsActionPressed(Boost));
 
     private static void Add(string action, float deadzone, params Key[] keys)
     {

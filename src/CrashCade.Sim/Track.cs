@@ -37,6 +37,9 @@ public sealed class Track
     }
 
     public float HalfWidth { get; }
+
+    /// <summary>Which layout this is (decides the scenery around it).</summary>
+    public TrackId Id { get; set; }
     public float Length { get; }
 
     /// <summary>Boost pads, narrowings, ramps, item boxes and so on placed on this track.</summary>

@@ -18,7 +18,7 @@ public partial class GameAudio : Node
 
     private AudioStreamWav _bonk = null!, _boing = null!, _crash = null!, _whoosh = null!, _skid = null!;
     private AudioStreamWav _click = null!, _ding = null!, _fanfare = null!, _cheer = null!, _beep = null!, _go = null!;
-    private AudioStreamWav _bell = null!, _horn = null!, _rattle = null!, _pickup = null!;
+    private AudioStreamWav _bell = null!, _horn = null!, _rattle = null!, _pickup = null!, _splash = null!;
     private AudioStreamPlayer _music = null!;
     private bool _musicMuted;
     private float _musicVolume = -15f;
@@ -47,6 +47,7 @@ public partial class GameAudio : Node
         _bell = Synth.ToWav(Synth.Bell());
         _horn = Synth.ToWav(Synth.Horn());
         _rattle = Synth.ToWav(Synth.Rattle());
+        _splash = Synth.ToWav(Synth.Splash());
         _pickup = Synth.ToWav(Synth.Pickup());
 
         _music = new AudioStreamPlayer { Stream = LoadTheme() ?? Synth.ToWav(Synth.Music(), loop: true), Bus = MusicBus, VolumeDb = _musicVolume };
@@ -67,7 +68,7 @@ public partial class GameAudio : Node
         {
             ["bonk"] = _bonk, ["boing"] = _boing, ["crash"] = _crash, ["whoosh"] = _whoosh, ["skid"] = _skid,
             ["click"] = _click, ["ding"] = _ding, ["fanfare"] = _fanfare, ["cheer"] = _cheer, ["beep"] = _beep, ["go"] = _go,
-            ["bell"] = _bell, ["horn"] = _horn, ["rattle"] = _rattle, ["pickup"] = _pickup,
+            ["bell"] = _bell, ["horn"] = _horn, ["rattle"] = _rattle, ["pickup"] = _pickup, ["splash"] = _splash,
             ["music"] = Synth.ToWav(Synth.Music(), loop: true),
         };
         foreach ((string name, AudioStreamWav wav) in sounds) wav.SaveToWav(Path.Combine(directory, name + ".wav"));
@@ -152,6 +153,10 @@ public partial class GameAudio : Node
 
     public void CrossingBell(Vector3 position) => PlayAt(_bell, position, -3f);
     public void TrainHorn(Vector3 position) => PlayAt(_horn, position, -2f);
+    /// <summary>A boost went into the store: a short bright ding.</summary>
+    public void BoostStored() => Play2D(_ding, -7f, 1.35f);
+
+    public void Splash(Vector3 position) => PlayAt(_splash, position, -1f, 0.9f + _rng.NextSingle() * 0.2f);
     public void Marbles(Vector3 position) => PlayAt(_rattle, position, -3f, 0.9f + _rng.NextSingle() * 0.2f);
     public void Spring(Vector3 position) => PlayAt(_boing, position, -4f, 0.75f);
     /// <summary>The logo slamming in: a crash and a springy boing.</summary>

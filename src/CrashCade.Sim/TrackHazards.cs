@@ -33,6 +33,35 @@ public static class TrackHazards
         s.OnPad = onPad;
     }
 
+    /// <summary>Butter makes the car slide; syrup holds it back to a crawl.</summary>
+    public static void Surfaces(ref CarState s, CarParams p, Track track, float dt)
+    {
+        SurfaceKind? kind = s.Height < 0.3f ? track.Features.SurfaceAt(track, s.TrackDistance, s.Lateral) : null;
+        bool butter = kind == SurfaceKind.Butter;
+        if (butter)
+        {
+            s.SkidTime = MathF.Max(s.SkidTime, 0.35f);
+            if (!s.OnButter) s.Events |= CarEvents.Butter;
+        }
+
+        s.OnButter = butter;
+        if (kind != SurfaceKind.Syrup) return;
+
+        s.Events |= CarEvents.Syrup;
+        float max = p.MaxSpeed * p.SyrupMaxSpeed;
+        float speed = s.Velocity.Length();
+        if (speed > max) s.Velocity *= MathF.Max(max / speed, 1f - p.SyrupDrag * dt);
+    }
+
+    /// <summary>On a bridge but off its deck (and not flying): the car drops into the food.</summary>
+    public static bool OffBridge(in CarState s, CarParams p, Track track)
+    {
+        if (s.Airborne || s.Falling) return false;
+        if (track.Features.BridgeAt(track, s.TrackDistance) is not { } bridge) return false;
+        float slack = p.Radius * 0.35f;
+        return s.Lateral < bridge.MinLateral - slack || s.Lateral > bridge.MaxLateral + slack;
+    }
+
     /// <summary>Crossing a ramp forwards at speed launches the car; the faster, the further.</summary>
     public static void Ramps(ref CarState s, float previousDistance, CarParams p, Track track)
     {

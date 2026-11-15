@@ -13,7 +13,8 @@ public sealed class ServerOptions
     /// <summary>The car everyone drives. The host's tuning panel edits this; changes apply from the next race.</summary>
     public CarParams CarParams = new();
 
-    public Func<Track> TrackFactory = TrackLayouts.Toybox;
+    /// <summary>The track the host chose. Sent with every race start; every game builds the same track from it.</summary>
+    public TrackId Track = TrackId.Toybox;
 
     /// <summary>
     /// Bot names the host chose, by bot index. Only these are sent; a bot without one is sent nameless and
@@ -305,7 +306,7 @@ public sealed class RaceServer : IDisposable
     {
         _raceId++;
         int seed = Random.Shared.Next();
-        var race = new Race(_options.TrackFactory(), new RaceSettings { Laps = _options.Laps }, seed);
+        var race = new Race(TrackLayouts.Create(_options.Track), new RaceSettings { Laps = _options.Laps }, seed);
         CarParams parameters = _options.CarParams.Clone();
         var colors = new List<byte>();
         var owners = new List<byte>();
@@ -357,6 +358,7 @@ public sealed class RaceServer : IDisposable
         ByteWriter w = _writer.Begin(MessageType.RaceStart);
         w.WriteInt(_raceId);
         w.WriteInt(seed);
+        w.WriteByte((byte)race.World.Track.Id);
         w.WriteByte((byte)_series.CurrentRace);
         w.WriteByte((byte)_series.Length);
         w.WriteByte((byte)race.Settings.Laps);
@@ -417,6 +419,7 @@ public sealed class RaceServer : IDisposable
         w.WriteByte((byte)_options.BotDifficulty);
         w.WriteByte((byte)_options.CatchUpLevel);
         w.WriteByte((byte)_options.SeriesLength);
+        w.WriteByte((byte)_options.Track);
         w.WriteByte((byte)players.Count);
         foreach (Player player in players)
         {

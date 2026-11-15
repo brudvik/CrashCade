@@ -36,6 +36,7 @@ public partial class TrackProps : Node3D
     private readonly Random _rng = new(3);
 
     private Track _track = null!;
+    private Color[] _blockColors = BlockColors;
     private Node3D? _crossing;
     private Node3D? _train;
     private Node3D? _boomIn;
@@ -56,10 +57,14 @@ public partial class TrackProps : Node3D
         _lampOff = Toon.Material(new Color(0.25f, 0.08f, 0.08f), 0.4f);
         _lampOn = Toon.Glow(new Color(1f, 0.15f, 0.1f), 4f);
 
+        bool kitchen = track.Id == TrackId.Kitchen;
+        _blockColors = kitchen ? SugarColors : BlockColors;
         TrackFeatures features = track.Features;
         foreach (BoostPad pad in features.BoostPads) AddChild(BoostPadMesh(pad));
         foreach (Narrowing narrowing in features.Narrowings) AddChild(Blocks(narrowing));
-        foreach (Ramp ramp in features.Ramps) AddChild(Book(ramp));
+        foreach (Ramp ramp in features.Ramps) AddChild(kitchen ? CuttingBoard(ramp) : Book(ramp));
+        foreach (Bridge bridge in features.Bridges) AddChild(SpaghettiBridge(bridge));
+        foreach (SurfacePatch patch in features.Surfaces) AddChild(Smear(patch));
         for (int r = 0; r < features.ItemBoxRows.Count; r++)
         {
             for (int i = 0; i < features.ItemBoxRows[r].Laterals.Length; i++) AddGiftBox(r, i);
@@ -71,7 +76,8 @@ public partial class TrackProps : Node3D
         {
             Name = "Ball",
             Mesh = new SphereMesh { Radius = Hazards.BallRadius, Height = Hazards.BallRadius * 2f, RadialSegments = 32, Rings = 16 },
-            MaterialOverride = new ShaderMaterial { Shader = new Shader { Code = BeachBallShader } },
+            // In the kitchen the big ball is an orange.
+            MaterialOverride = new ShaderMaterial { Shader = new Shader { Code = kitchen ? OrangeShader : BeachBallShader } },
             Visible = false,
         };
         AddChild(_ball);
@@ -175,7 +181,7 @@ public partial class TrackProps : Node3D
         float width = toLateral - fromLateral;
         if (width < 0.15f) return;
         (Vector3 position, float yaw) = Frame(distance, (fromLateral + toLateral) / 2f, height / 2f);
-        root.AddChild(Mesh(new BoxMesh { Size = new Vector3(length - 0.04f, height, width) }, Toon.Material(BlockColors[colorIndex % BlockColors.Length], 0.6f), position, new Vector3(0, yaw, 0)));
+        root.AddChild(Mesh(new BoxMesh { Size = new Vector3(length - 0.04f, height, width) }, Toon.Material(_blockColors[colorIndex % _blockColors.Length], 0.6f), position, new Vector3(0, yaw, 0)));
     }
 
     /// <summary>A big picture book lying on the road as a ramp: cream pages under a red cover.</summary>

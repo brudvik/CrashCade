@@ -49,10 +49,10 @@ public sealed class OfflineSession : IRaceSession
     /// <param name="seed">Train and ball schedule; random if null.</param>
     /// <param name="botNames">Name for each bot by index (null or empty: the fallback name).</param>
     public OfflineSession(string playerName, CarParams parameters, int laps = 3, int? seed = null, Func<int, string?>? botNames = null,
-        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1)
+        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1, TrackId track = TrackId.Toybox)
     {
         _series = new Championship(seriesLength);
-        _race = new Race(TrackLayouts.Toybox(), new RaceSettings { Laps = laps }, seed ?? Random.Shared.Next());
+        _race = new Race(TrackLayouts.Create(track), new RaceSettings { Laps = laps }, seed ?? Random.Shared.Next());
         LocalParams = parameters;
         LocalCar = _race.AddCar(playerName, parameters);
         for (int i = 0; i < 3; i++)

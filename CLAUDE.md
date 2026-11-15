@@ -15,11 +15,20 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
 
 - `src/CrashCade.Sim` — pure C# simulation, **no Godot types** (uses `System.Numerics`). Car physics, track,
   collisions, laps, autopilot, `World` (fixed 60 Hz tick), `Race` (Classic Race rules).
-  Gameplay: `TrackFeatures` (boost pads, narrowings, ramps, gift-box rows, train crossing, ball ranges; placed in
-  `TrackLayouts`), `Hazards` (train + ball schedule from race time and a seed), `Items` (marbles, spring, turbo;
+  Tracks: `TrackLayouts` builds each `TrackId` (Toybox = "Lekerommet", Kitchen = "Kjøkkenet"; the id is sent over the
+  network, so only append). Chosen in the main menu (`--track` to override in tests); the host's choice goes in `Lobby`
+  and `RaceStart`. `KitchenTests` checks every layout's curve radii (> 13 m) and spacing.
+  Gameplay: `TrackFeatures` (boost pads, narrowings, ramps, gift-box rows, train crossing, ball ranges, bridges with
+  no rails — off the deck the car falls in (`CarState.FallTime`, negative `Height`) and is put back — and butter/syrup
+  `SurfacePatch`es; placed in `TrackLayouts`), `Hazards` (train + ball schedule from race time and a seed), `Items` (marbles, spring, turbo;
   position-weighted roll), `TrackHazards` (what they do to a car). Catch-up ("medvind") and slipstream live in `World`.
-  Bot difficulty (`BotDifficulty` → `BotSkill`: speed scale, share of catch-up, marbles, item delay) is chosen in
+  Bot difficulty (`BotDifficulty` → `BotSkill`: speed scale, share of catch-up, marbles, item delay, how hard it steers around cars — Easy/Normal avoid, Hard rams) is chosen in
   the main menu and applies offline and to the host's bots. Easy must stay winnable for small children.
+  Boosts: drifts (tier 1 = one, tier 2 = two) and slipstreams put boosts in a store (`CarState.BoostCharges`, max
+  `CarState.MaxBoostCharges` = 3, local only, not sent); `CarInput.Boost` fires one (`World.FireBoost`), and fired
+  boosts stack up to three charges' worth. Boost pads and the turbo gift still boost at once. Bots fire on straights.
+  Gifts queue the same way: `CarState.Item` (next used) + `Item2`/`Item3`, max `CarState.MaxItems` = 3, oldest first;
+  one gift per box row per pass (`RaceCar.LastGiftRow`); a full store raises `CarEvents.ItemStoreFull`.
   Catch-up level (`CatchUpPresets`: Low/Normal/High — tailwind for cars behind incl. a small floor, headwind for a
   leader far ahead of cars that can catch up, guaranteed turbo when far behind) is also a main-menu choice; it is
   written into the host's `CarParams`, so every player uses the same. Tuned by simulating a good driver against one
@@ -46,19 +55,24 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   (Lilita One / Bangers fonts in `game/fonts`, OFL). Godot does not pass themes through CanvasLayer, so assign
   `UiTheme.Shared` to each top-level Control on a CanvasLayer.
 - World: `Playroom` ("Lekerommet": wooden floor shader, rug, toys, spectators, bunting, start gantry with lights,
-  podium), `TrackBuilder` (road mat + toy-block rails), `TrackProps` (boost pads, narrowing blocks, book ramp, gift
-  boxes, rail crossing + train, beach ball, marbles — animated from `IRaceSession.World`), `CarVisual` (car with a face, squash/stretch, impact
+  podium; `PlayroomKitchen.cs` swaps in the tiled floor and giant food for the Kitchen, Main rebuilds it when the
+  track changes and `Playroom.PodiumCenter` follows), `TrackBuilder` (road mat + toy-block rails, none over a bridge),
+  `TrackProps` (boost pads, narrowing blocks, book ramp, gift boxes, rail crossing + train, beach ball, marbles;
+  `TrackPropsKitchen.cs`: ruler bridge over spaghetti, butter, syrup, cutting board, sugar cubes, orange — animated from `IRaceSession.World`), `CarVisual` (car with a face, squash/stretch, impact
   detection from velocity changes), `Effects` (comic shouts, sparks, confetti, `SkidMarks`, `SpeedLines`),
   `Showcase` (menu/lobby cars on the podium).
 - Audio: `Synth` generates every sound effect in code; the music is the user's own theme song
   (`game/assets/music/ka-brudvik-crashcade-theme.mp3`, "CrashCade Theme" by Kjell Arne Brudvik), with the old
   synth loop as fallback. `GameAudio` plays them (buses Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
 - Logo and icon: `game/assets/logo` (menu logo, start-up `LogoIntro`, boot splash, window/exe icon). `--no-intro` skips the intro.
-- Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--howto`, `--open-pause` (open those panels), `--tuning` (tuning panel outside the editor), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts in corners), `--laps N` (offline), `--crash-test`
+- Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--howto`, `--open-pause` (open those panels), `--tuning` (tuning panel outside the editor), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts through corners), `--hold-boosts` (autopilot keeps its boosts and gifts, to see the HUD fill up), `--laps N` (offline), `--crash-test`
   (a bot T-bones you after the start), `--screenshot-interval S`, `--perf` (frame times, printed every 10 s —
   printing to the console every second caused the very stutter it measured), and `--no-fx/--no-skids/
   --no-outline/--no-shadows/--no-audio/--no-vsync` to isolate costs. F3 in game shows FPS and the slowest frame.
 - Don't run test instances while the user is playing: they compete for the machine and look like lag.
+- HUD (`Hud`): bottom centre is the driving cluster: three gift slots (left, next one gold-rimmed) and three boost
+  slots (right) with their keys, the speed, the boost meter, and the drift meter while drifting. New gifts and boosts
+  are announced mid-screen below the car (stacked, newest on top, at most three); key hints run along the top.
 - Input: `GameInput.Pause` (Esc / Start) opens the pause menu in a race and backs out of panels elsewhere (never quits);
   `Confirm` (Enter / A) is only the results-screen rematch; menus are navigated by focus (ui_accept). Don't use
   `ui_cancel` in a race: on a gamepad it is B, the brake. The tuning panel only exists in the editor or with `--tuning`.
@@ -83,7 +97,7 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   `--join ADDRESS`, `--name NAME`, `--ready`, `--autopilot`, `--screenshots DIR`.
 - Two-instance online check: headless host `--headless --path game -- --host --name Vert --ready --autopilot`
   plus a windowed client `-- --join 127.0.0.1 --name Gjest --ready --autopilot --screenshots <dir>`.
-- Dedicated server: `dotnet run --project src/CrashCade.Server -- --port 7777`
+- Dedicated server: `dotnet run --project src/CrashCade.Server -- --port 7777 [--track kitchen]`
 - Windows build for friends: `powershell -ExecutionPolicy Bypass -File tools/export-windows.ps1` → `export/CrashCade-windows.zip`
   (needs Godot export templates in `%APPDATA%\Godot\export_templates\4.7.2.stable.mono`).
 - Steam can't be tested between two processes on one account (P2P to yourself across processes hangs), but
@@ -100,7 +114,7 @@ Friends play remotely, and the game must not depend on servers the author runs.
 - MVP netcode: each client is authoritative for its own car; the host owns the `Race` (phases, laps, results, later power-ups).
   Remote cars are interpolated ~100 ms behind. Sends are 60 Hz; the render clock is corrected gently
   (see `RaceClient.AdvanceRenderClock`) — aggressive correction caused visible stutter.
-- Bump `Protocol.Version` whenever a message layout changes (now 6).
+- Bump `Protocol.Version` whenever a message layout changes (now 8).
 - Train and ball need no messages: every game computes them from `World.HazardTime` (the host's race clock) and
   the seed sent in `RaceStart`. Gift boxes and item rolls are local to each game. Dropped marbles are the only
   synced item (`MessageType.ItemDrop`, player → host → everyone else). Car height (jumps) travels in `CarState`.

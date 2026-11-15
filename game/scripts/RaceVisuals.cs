@@ -11,6 +11,7 @@ namespace CrashCade.Game;
 public partial class RaceVisuals : Node3D
 {
     private readonly List<CarVisual> _visuals = [];
+    private readonly List<bool> _sunk = [];
     private IRaceSession? _session;
     private int _generation = -1;
     private Effects _effects = null!;
@@ -23,6 +24,9 @@ public partial class RaceVisuals : Node3D
     /// <summary>A car started boosting. Used for sound and camera.</summary>
     public event Action<CarVisual>? BoostStarted;
 
+    /// <summary>A car fell into the food (where). Used for sound.</summary>
+    public event Action<Vector3>? Splashed;
+
     public IReadOnlyList<CarVisual> Visuals => _visuals;
 
     /// <summary>On the results screen: no comic shouts, impact sounds or boost cues from cars still rolling around.</summary>
@@ -34,6 +38,9 @@ public partial class RaceVisuals : Node3D
         _skids = skids;
         _playroom = playroom;
     }
+
+    /// <summary>The scenery was rebuilt for another track.</summary>
+    public void SetPlayroom(Playroom playroom) => _playroom = playroom;
 
     /// <summary>Rebuilds the car models when the session or its set of cars changed. Returns true if it did.</summary>
     public bool Sync(IRaceSession session)
@@ -59,6 +66,7 @@ public partial class RaceVisuals : Node3D
             };
             AddChild(visual);
             _visuals.Add(visual);
+            _sunk.Add(false);
         }
 
         return true;
@@ -80,8 +88,18 @@ public partial class RaceVisuals : Node3D
                 continue;
             }
 
-            visual.UpdateFrom(session.GetRenderState(car, alpha), car.Input.Steer, car.Params, delta);
-            _skids.Track(visual, visual.ToGlobal(new Vector3(-0.92f, 0, 0.8f)), visual.ToGlobal(new Vector3(-0.92f, 0, -0.8f)), visual.Skidding);
+            CarState state = session.GetRenderState(car, alpha);
+            visual.UpdateFrom(state, car.Input.Steer, car.Params, delta);
+            bool sunk = state.Height < -0.1f;
+            if (sunk && !_sunk[i] && !Quiet)
+            {
+                Vector3 at = state.Position.ToGodot(0.4f);
+                _effects.Splash(at);
+                Splashed?.Invoke(at);
+            }
+
+            _sunk[i] = sunk;
+            _skids.Track(visual, visual.ToGlobal(new Vector3(-0.92f, 0, 0.8f)), visual.ToGlobal(new Vector3(-0.92f, 0, -0.8f)), visual.Skidding && !sunk);
             _playroom.CheerNear(visual.Position, visual.Speed);
         }
     }
@@ -94,6 +112,7 @@ public partial class RaceVisuals : Node3D
     {
         foreach (CarVisual visual in _visuals) visual.QueueFree();
         _visuals.Clear();
+        _sunk.Clear();
         _skids?.Clear();
         _session = null;
         _generation = -1;

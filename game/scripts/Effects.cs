@@ -90,6 +90,23 @@ public partial class Effects : Node3D
         sparks.Gravity = new Vector3(0, -14f, 0);
     }
 
+    /// <summary>Tomato sauce and spaghetti flying up where a car lands in the food.</summary>
+    public void Splash(Vector3 position)
+    {
+        if (Disabled) return;
+        foreach ((Color color, int amount) in new[] { (new Color(0.85f, 0.2f, 0.12f), 46), (new Color(1f, 0.85f, 0.45f), 24) })
+        {
+            var drops = Burst(position, amount, 1.1f, color, 0.18f, 0.4f, glow: false);
+            drops.Direction = Vector3.Up;
+            drops.Spread = 40f;
+            drops.InitialVelocityMin = 7f;
+            drops.InitialVelocityMax = 13f;
+            drops.Gravity = new Vector3(0, -24f, 0);
+        }
+
+        Word(position + new Vector3(0, 1.5f, 0), Loc.T("PLASK!"), new Color(1f, 0.55f, 0.2f), 1.5f);
+    }
+
     /// <summary>A shower of colourful confetti.</summary>
     public void Confetti(Vector3 position, int amount = 160)
     {

@@ -36,6 +36,33 @@ public readonly record struct RailCrossing(float Distance, float HalfDepth);
 public readonly record struct TrackRange(float Start, float End);
 
 /// <summary>
+/// A narrow bridge with no rails over something you don't want to drive in (the spaghetti dish in the
+/// kitchen). Between <see cref="Start"/> and <see cref="End"/> only the deck of <see cref="Width"/> metres,
+/// centred on <see cref="Center"/>, holds a car up: off the edge it falls in and is put back on the deck.
+/// </summary>
+public readonly record struct Bridge(float Start, float End, float Center, float Width)
+{
+    public float MinLateral => Center - Width / 2f;
+    public float MaxLateral => Center + Width / 2f;
+}
+
+public enum SurfaceKind : byte
+{
+    /// <summary>Butter: slippery, the car slides as after a bump.</summary>
+    Butter,
+
+    /// <summary>Syrup: sticky, the car slows right down.</summary>
+    Syrup,
+}
+
+/// <summary>A patch on the road that changes the grip. Covers the same kind of area as a <see cref="BoostPad"/>.</summary>
+public readonly record struct SurfacePatch(SurfaceKind Kind, float Distance, float Length, float MinLateral, float MaxLateral)
+{
+    public float CenterLateral => (MinLateral + MaxLateral) / 2f;
+    public float Width => MaxLateral - MinLateral;
+}
+
+/// <summary>
 /// Everything placed on a track beyond its walls: boost pads, narrowings, ramps, item boxes, the train
 /// crossing and where the ball can roll. Fixed per layout, so every player's game has the same.
 /// </summary>
@@ -49,6 +76,8 @@ public sealed class TrackFeatures
     public List<ItemBoxRow> ItemBoxRows { get; init; } = [];
     public RailCrossing? Crossing { get; init; }
     public List<TrackRange> BallRanges { get; init; } = [];
+    public List<Bridge> Bridges { get; init; } = [];
+    public List<SurfacePatch> Surfaces { get; init; } = [];
 
     public static TrackFeatures None { get; } = new();
 
@@ -107,6 +136,43 @@ public sealed class TrackFeatures
         }
 
         return (min, max, minSlope, maxSlope);
+    }
+
+    /// <summary>The bridge a track distance is on, if any.</summary>
+    public Bridge? BridgeAt(Track track, float distance)
+    {
+        foreach (Bridge bridge in Bridges)
+        {
+            if (DistanceInto(track, bridge.Start, distance) <= bridge.End - bridge.Start) return bridge;
+        }
+
+        return null;
+    }
+
+    /// <summary>Where a car can safely be across the road: between the walls, and on the deck of a bridge.</summary>
+    public (float Min, float Max) SafeSpanAt(Track track, float distance)
+    {
+        (float min, float max, _, _) = WallsAt(track, distance);
+        if (BridgeAt(track, distance) is { } bridge)
+        {
+            min = MathF.Max(min, bridge.MinLateral);
+            max = MathF.Min(max, bridge.MaxLateral);
+        }
+
+        return (min, max);
+    }
+
+    /// <summary>The surface patch at a spot on the road, if any.</summary>
+    public SurfaceKind? SurfaceAt(Track track, float distance, float lateral)
+    {
+        foreach (SurfacePatch patch in Surfaces)
+        {
+            if (lateral < patch.MinLateral || lateral > patch.MaxLateral) continue;
+            if (DistanceInto(track, patch.Distance, distance) > patch.Length) continue;
+            return patch.Kind;
+        }
+
+        return null;
     }
 
     /// <summary>World position of item box <paramref name="index"/> in a row.</summary>

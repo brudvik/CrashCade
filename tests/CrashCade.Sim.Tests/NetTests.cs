@@ -9,10 +9,10 @@ public class NetTests
     /// <summary>A host and some players wired together in memory.</summary>
     private sealed class Setup : IDisposable
     {
-        public Setup(int players, int laps = 3, bool bots = false)
+        public Setup(int players, int laps = 3, bool bots = false, TrackId track = TrackId.Toybox)
         {
             var transport = new LoopbackServerTransport();
-            Server = new RaceServer(transport, new ServerOptions { Laps = laps, FillWithBots = bots });
+            Server = new RaceServer(transport, new ServerOptions { Laps = laps, FillWithBots = bots, Track = track });
             for (int i = 0; i < players; i++) Clients.Add(new RaceClient(transport.CreateClient(), $"Spiller{i}"));
         }
 
@@ -49,6 +49,19 @@ public class NetTests
         }
 
         public void Dispose() => Server.Dispose();
+    }
+
+    [Fact]
+    public void Every_player_races_on_the_track_the_host_chose()
+    {
+        using var s = new Setup(players: 2, track: TrackId.Kitchen);
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+        Assert.All(s.Clients, c => Assert.Equal(TrackId.Kitchen, c.HostTrack));
+
+        s.AllReady();
+        s.TickUntil(() => s.Clients.All(c => c.Track != null));
+        Assert.All(s.Clients, c => Assert.Equal(TrackId.Kitchen, c.Track!.Id));
+        Assert.All(s.Clients, c => Assert.Single(c.Track!.Features.Bridges));
     }
 
     [Fact]

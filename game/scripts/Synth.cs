@@ -156,6 +156,20 @@ public static class Synth
         });
     }
 
+    /// <summary>A wet "plopp": a falling bloop over a short gush of noise, for a car landing in the food.</summary>
+    public static float[] Splash()
+    {
+        var rng = new Random(9);
+        float lowpass = 0f;
+        return Render(0.7f, t =>
+        {
+            float bloop = Sine((620f - 900f * MathF.Min(t, 0.4f)) * t) * MathF.Exp(-t * 9f) * 0.45f;
+            lowpass += ((rng.NextSingle() * 2f - 1f) - lowpass) * 0.18f;
+            float gush = lowpass * Envelope(t, 0.01f, 0.08f, 0.6f) * 0.9f;
+            return bloop + gush;
+        });
+    }
+
     /// <summary>A bright rising arpeggio for picking up a gift.</summary>
     public static float[] Pickup() => Render(0.35f, t =>
     {

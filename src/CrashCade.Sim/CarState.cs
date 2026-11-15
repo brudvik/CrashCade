@@ -3,7 +3,8 @@ using System.Numerics;
 namespace CrashCade.Sim;
 
 /// <summary>What one player asks their car to do this tick. This is all that needs to travel over the network.</summary>
-public readonly record struct CarInput(float Throttle, float Brake, float Steer, bool Drift, bool UseItem);
+/// <param name="Boost">Fires one stored boost (on press, like <paramref name="UseItem"/>).</param>
+public readonly record struct CarInput(float Throttle, float Brake, float Steer, bool Drift, bool UseItem, bool Boost = false);
 
 [Flags]
 public enum CarEvents
@@ -30,6 +31,30 @@ public enum CarEvents
 
     /// <summary>Drove into marbles.</summary>
     MarbleHit = 1 << 16,
+
+    /// <summary>Went off the edge of a bridge and splashed into the food.</summary>
+    FellIn = 1 << 17,
+
+    /// <summary>Put back on the track (after falling in): don't draw a streak from where it was.</summary>
+    Respawned = 1 << 18,
+
+    /// <summary>Drove onto butter.</summary>
+    Butter = 1 << 19,
+
+    /// <summary>A boost went into the store (from a drift or a slipstream). <see cref="CarState.LastBoostTier"/> says which.</summary>
+    BoostEarned = 1 << 21,
+
+    /// <summary>A boost was earned but the store was full.</summary>
+    BoostWasted = 1 << 22,
+
+    /// <summary>The driver fired a stored boost.</summary>
+    BoostFired = 1 << 23,
+
+    /// <summary>Drove through a gift box with the gift store full.</summary>
+    ItemStoreFull = 1 << 24,
+
+    /// <summary>Driving in syrup (every tick it is).</summary>
+    Syrup = 1 << 20,
 }
 
 /// <summary>What kind of knock a car took, from its own point of view.</summary>
@@ -119,6 +144,15 @@ public struct CarState
     public float BoostTime;
     public int LastBoostTier;
 
+    /// <summary>Most boosts a car can keep in store.</summary>
+    public const int MaxBoostCharges = 3;
+
+    /// <summary>
+    /// Boosts in store. Drifts and slipstreams earn them; the driver fires them one at a time, and fired
+    /// boosts stack up. Only the car's own game knows this (it isn't sent).
+    /// </summary>
+    public int BoostCharges;
+
     /// <summary>Distance along the track centreline, updated by <see cref="TrackCollision"/>.</summary>
     public float TrackDistance;
 
@@ -145,12 +179,68 @@ public struct CarState
     public float VerticalSpeed;
     public readonly bool Airborne => Height > 0f || VerticalSpeed > 0f;
 
+    /// <summary>Time since the car went off a bridge into the food (0 = not falling). It sinks, then is put back.</summary>
+    public float FallTime;
+
+    /// <summary>Sinking into the food: out of the race for a moment. Works for remote cars too (their height is negative).</summary>
+    public readonly bool Falling => FallTime > 0f || Height < -0.05f;
+
+    /// <summary>On butter last tick (it only makes the car slide once per patch).</summary>
+    public bool OnButter;
+
     /// <summary>Signed distance from the centreline (positive = right), updated with <see cref="TrackDistance"/>.</summary>
     public float Lateral;
 
     /// <summary>The item the car carries, and how long it has carried it.</summary>
     public ItemKind Item;
     public float ItemHeldTime;
+
+    /// <summary>Gifts waiting behind <see cref="Item"/> (the next one used), in the order they were picked up.</summary>
+    public ItemKind Item2;
+    public ItemKind Item3;
+
+    /// <summary>Most gifts a car can carry.</summary>
+    public const int MaxItems = 3;
+
+    public readonly int ItemCount => (Item != ItemKind.None ? 1 : 0) + (Item2 != ItemKind.None ? 1 : 0) + (Item3 != ItemKind.None ? 1 : 0);
+
+    /// <summary>Gift <paramref name="index"/> in the store: 0 is the next one used.</summary>
+    public readonly ItemKind ItemAt(int index) => index switch { 0 => Item, 1 => Item2, 2 => Item3, _ => ItemKind.None };
+
+    public readonly bool Carries(ItemKind kind) => Item == kind || Item2 == kind || Item3 == kind;
+
+    /// <summary>Puts a gift at the back of the store. False if it is full.</summary>
+    public bool AddItem(ItemKind kind)
+    {
+        if (Item == ItemKind.None)
+        {
+            Item = kind;
+            ItemHeldTime = 0f;
+        }
+        else if (Item2 == ItemKind.None)
+        {
+            Item2 = kind;
+        }
+        else if (Item3 == ItemKind.None)
+        {
+            Item3 = kind;
+        }
+        else
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>The front gift was used: the others move up.</summary>
+    public void ShiftItems()
+    {
+        Item = Item2;
+        Item2 = Item3;
+        Item3 = ItemKind.None;
+        ItemHeldTime = 0f;
+    }
 
     /// <summary>Time spent in another car's slipstream; a boost is paid out when it fills up.</summary>
     public float SlipCharge;
@@ -172,6 +262,21 @@ public struct CarState
     public readonly Vector2 Right => new(-MathF.Sin(Heading), MathF.Cos(Heading));
     public readonly float ForwardSpeed => Vector2.Dot(Velocity, Forward);
     public readonly float SideSlip => Vector2.Dot(Velocity, Right);
+
+    /// <summary>Puts boosts in store (up to <see cref="MaxBoostCharges"/>), with events for the HUD and sound.</summary>
+    public void EarnBoost(int count, int tier)
+    {
+        int room = MaxBoostCharges - BoostCharges;
+        LastBoostTier = tier;
+        if (room <= 0)
+        {
+            Events |= CarEvents.BoostWasted;
+            return;
+        }
+
+        BoostCharges += Math.Min(count, room);
+        Events |= CarEvents.BoostEarned;
+    }
 
     public readonly int DriftTier(CarParams p) =>
         !Drifting ? 0 : DriftTime >= p.DriftTier2Time ? 2 : DriftTime >= p.DriftTier1Time ? 1 : 0;

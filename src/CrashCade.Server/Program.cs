@@ -3,7 +3,7 @@ using CrashCade.Net;
 using CrashCade.Sim;
 
 // Dedicated CrashCade server: the same host logic the game runs when you press "Host", without a player.
-// Usage: CrashCade.Server [--port 7777] [--laps 3] [--no-bots]
+// Usage: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen] [--no-bots]
 int port = Protocol.DefaultPort;
 var options = new ServerOptions();
 for (int i = 0; i < args.Length; i++)
@@ -16,12 +16,15 @@ for (int i = 0; i < args.Length; i++)
         case "--laps" when i + 1 < args.Length:
             options.Laps = int.Parse(args[++i]);
             break;
+        case "--track" when i + 1 < args.Length:
+            options.Track = Enum.Parse<TrackId>(args[++i], ignoreCase: true);
+            break;
         case "--no-bots":
             options.FillWithBots = false;
             break;
         default:
             Console.Error.WriteLine($"Ukjent argument: {args[i]}");
-            Console.Error.WriteLine("Bruk: CrashCade.Server [--port 7777] [--laps 3] [--no-bots]");
+            Console.Error.WriteLine("Bruk: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen] [--no-bots]");
             return 1;
     }
 }

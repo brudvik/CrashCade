@@ -41,29 +41,41 @@ public partial class HowToPlay : CanvasLayer
         VBoxContainer left = Column(columns);
         VBoxContainer right = Column(columns);
 
-        string D(string action) => GameInput.Describe(action);
-        Section(left, "Kjøring", new Color(0.45f, 0.9f, 1f),
-            Loc.F("{0} gass   ·   {1} brems og rygg   ·   {2}/{3} styr", D(GameInput.Accelerate), D(GameInput.Brake), D(GameInput.SteerLeft), D(GameInput.SteerRight)),
-            Loc.F("Hold {0} i en sving for å drifte. Slipp for boost: jo lenger drift, jo større boost!", D(GameInput.Drift)),
-            Loc.F("{0}: tilbake på banen hvis du står fast", D(GameInput.ResetCar)),
-            Loc.T("Håndkontroller: RT gass · LT brems · stikke styr · RB drift · X gave · Start pause"),
-            Loc.T("Menyene: Tab eller piltaster flytter, Enter velger, Esc går tilbake"));
-        Section(left, "Gaver", new Color(0.85f, 0.5f, 1f),
-            Loc.F("Kjør gjennom gaveeskene, og trykk {0} for å bruke gaven:", D(GameInput.UseItem)),
-            Loc.T("KLINKEKULER: slipp dem bak deg, så spinner de som kjører på dem"),
-            Loc.T("FJÆRSPRETT: hopp over biler og hindringer"),
-            Loc.T("TURBO: full fart framover!"),
-            Loc.T("JOKER: alle poengene dine i løpet teller dobbelt"));
+        Section(left, "Kjøring", new Color(0.45f, 0.9f, 1f));
+        var keys = new GridContainer { Columns = 2 };
+        keys.AddThemeConstantOverride("h_separation", 22);
+        keys.AddThemeConstantOverride("v_separation", 10);
+        left.AddChild(keys);
+        KeyRow(keys, GameInput.Accelerate, "Gass");
+        KeyRow(keys, GameInput.Brake, "Brems og rygg");
+        KeyRow(keys, GameInput.SteerLeft, "Sving til venstre");
+        KeyRow(keys, GameInput.SteerRight, "Sving til høyre");
+        KeyRow(keys, GameInput.Drift, "Hold inne i svingen: bilen sklir rundt. Slipp: du får en boost!");
+        KeyRow(keys, GameInput.Boost, "Fyr av en lagret boost (maks 3)");
+        KeyRow(keys, GameInput.UseItem, "Bruk gaven");
+        KeyRow(keys, GameInput.ResetCar, "Tilbake på banen");
+        KeyRow(keys, "Esc", "Pause");
+        left.AddChild(new Control { CustomMinimumSize = new Vector2(0, 8) });
+        Lines(left, Loc.T("Håndkontroller: RT gass · LT brems · stikke styr · RB skli · LB boost · X gave · Start pause"));
+        left.AddChild(new Control { CustomMinimumSize = new Vector2(0, 8) });
+
+        Section(right, "Gaver", new Color(0.85f, 0.5f, 1f),
+            Loc.F("Kjør gjennom en gaveeske. Trykk {0} for å bruke gaven.", Keys(GameInput.UseItem)),
+            Loc.T("Du kan ha tre gaver. Den til venstre brukes først."),
+            Loc.T("KLINKEKULER: andre spinner på dem"),
+            Loc.T("FJÆR: hopp over biler"),
+            Loc.T("TURBO: full fart!"),
+            Loc.T("JOKER: dobbelt poeng i løpet"));
         Section(right, "Banen", new Color(1f, 0.8f, 0.3f),
-            Loc.T("Gule piler på veien gir boost"),
-            Loc.T("Boka er en hopprampe"),
-            Loc.T("Byggeklossene slipper bare én bil gjennom om gangen"),
-            Loc.T("Blinker lysene ved togbanen? Vent på toget!"),
-            Loc.T("Pass deg for den store ballen!"));
+            Loc.T("Gule piler gir fart"),
+            Loc.T("Boka er en hoppbakke"),
+            Loc.T("Blinker lysene? Vent på toget!"),
+            Loc.T("Pass deg for ballen!"),
+            Loc.T("Kjøkkenet: hold deg på linjalen over spagettien!"),
+            Loc.T("Smør er glatt, sirup er klissete"));
         Section(right, "Poeng", new Color(0.6f, 1f, 0.45f),
-            Loc.T("Seier gir 10 poeng, men du får også poeng for å dulte andre rundt, hoppe, plukke gaver og kjøre fint."),
-            Loc.T("Flest poeng vinner, ikke nødvendigvis den som kommer først!"),
-            Loc.T("Ligger du bak, får du medvind og bedre gaver, så du kan ta igjen de andre."));
+            Loc.T("Du får poeng for plassen din, for hopp, gaver og for å dulte andre."),
+            Loc.T("Ligger du bak, får du hjelp til å ta igjen de andre."));
 
         _go = new Button { Text = Loc.T(beforeRace ? "Kjør!" : "Lukk (Esc)"), CustomMinimumSize = new Vector2(260, 50), SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
         _go.Pressed += () =>
@@ -83,19 +95,43 @@ public partial class HowToPlay : CanvasLayer
         return column;
     }
 
+    private static string Keys(string action) => action == "Esc" ? "Esc" : GameInput.Describe(action).Replace("/", "  /  ");
+
+    /// <summary>One line in the driving table: the keys (big and gold) and what they do.</summary>
+    private static void KeyRow(GridContainer grid, string action, string what)
+    {
+        grid.AddChild(new Label
+        {
+            Text = Keys(action),
+            CustomMinimumSize = new Vector2(190, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            LabelSettings = UiTheme.Shout(24, UiTheme.Gold),
+        });
+        grid.AddChild(new Label
+        {
+            Text = Loc.T(what),
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            VerticalAlignment = VerticalAlignment.Center,
+            LabelSettings = BodyText(),
+        });
+    }
+
+    private static LabelSettings BodyText() =>
+        new() { Font = UiTheme.Body, FontSize = 20, FontColor = new Color(0.93f, 0.94f, 1f), OutlineSize = 4, OutlineColor = UiTheme.Ink };
+
     private static void Section(VBoxContainer column, string title, Color color, params string[] lines)
     {
         column.AddChild(new Label { Text = Loc.T(title), LabelSettings = UiTheme.Shout(30, color, comic: true) });
+        Lines(column, lines);
+        if (lines.Length > 0) column.AddChild(new Control { CustomMinimumSize = new Vector2(0, 10) });
+    }
+
+    private static void Lines(VBoxContainer column, params string[] lines)
+    {
         foreach (string line in lines)
         {
-            column.AddChild(new Label
-            {
-                Text = "•  " + line,
-                AutowrapMode = TextServer.AutowrapMode.WordSmart,
-                LabelSettings = new LabelSettings { Font = UiTheme.Body, FontSize = 17, FontColor = new Color(0.93f, 0.94f, 1f), OutlineSize = 4, OutlineColor = UiTheme.Ink },
-            });
+            column.AddChild(new Label { Text = "•  " + line, AutowrapMode = TextServer.AutowrapMode.WordSmart, LabelSettings = BodyText() });
         }
-
-        column.AddChild(new Control { CustomMinimumSize = new Vector2(0, 10) });
     }
 }

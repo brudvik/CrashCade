@@ -34,6 +34,9 @@ public sealed class ClientSettings
     /// <summary>How much help those behind get, offline and when hosting: 0 little, 1 normal, 2 a lot.</summary>
     public int CatchUp { get; set; } = 1;
 
+    /// <summary>The track offline and when hosting (a <see cref="CrashCade.Sim.TrackId"/>).</summary>
+    public int Track { get; set; }
+
     /// <summary>How strong the bots are, offline and when hosting: 0 easy, 1 normal, 2 hard.</summary>
     public int BotDifficulty { get; set; } = 1;
 

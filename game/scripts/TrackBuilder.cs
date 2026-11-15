@@ -7,7 +7,8 @@ namespace CrashCade.Game;
 /// <summary>
 /// Builds the visual track from the same <see cref="Track"/> the simulation uses, so what you see is
 /// exactly what you collide with. Styled as a toy road mat: blue-grey road, dashed centre line,
-/// red/white curbs and chunky toy-block rails.
+/// red/white curbs and chunky toy-block rails. Over a bridge there is neither road nor rails: the bridge deck
+/// and what it crosses are built by <see cref="TrackProps"/>.
 /// </summary>
 public static class TrackBuilder
 {
@@ -30,8 +31,24 @@ public static class TrackBuilder
         new(0.35f, 0.8f, 0.35f),
     ];
 
+    /// <summary>Kitchen rails: pastel enamel instead of bright toy blocks.</summary>
+    private static readonly Color[] KitchenRailColors =
+    [
+        new(0.97f, 0.93f, 0.84f),
+        new(0.55f, 0.85f, 0.78f),
+        new(0.6f, 0.75f, 0.95f),
+        new(1f, 0.85f, 0.45f),
+    ];
+
+    private static Color[] _railColors = RailColors;
+
+    /// <summary>Segments (from point i to i+1) that lie on a bridge.</summary>
+    private static bool[] _onBridge = [];
+
     public static Node3D Build(Track track)
     {
+        _railColors = track.Id == TrackId.Kitchen ? KitchenRailColors : RailColors;
+        _onBridge = BridgeSegments(track);
         var root = new Node3D { Name = "Track" };
         root.AddChild(Surface(track));
         root.AddChild(Rails(track));
@@ -88,7 +105,22 @@ public static class TrackBuilder
 
     private static Color CurbColor(int segment) => (segment / 2) % 2 == 0 ? CurbRed : CurbWhite;
 
-    private static Color RailColor(int segment) => RailColors[(segment / 5) % RailColors.Length];
+    private static Color RailColor(int segment) => _railColors[(segment / 5) % _railColors.Length];
+
+    private static bool[] BridgeSegments(Track track)
+    {
+        ReadOnlySpan<SVector2> pts = track.Points;
+        var result = new bool[pts.Length];
+        float distance = 0f;
+        for (int i = 0; i < pts.Length; i++)
+        {
+            float length = SVector2.Distance(pts[i], pts[(i + 1) % pts.Length]);
+            result[i] = track.Features.BridgeAt(track, distance + length / 2f) != null;
+            distance += length;
+        }
+
+        return result;
+    }
 
     private static void Strip(SurfaceTool st, Track track, float latA, float latB, float hA, float hB, Func<int, Color> color, Func<int, bool>? skip = null)
     {
@@ -96,7 +128,7 @@ public static class TrackBuilder
         int n = pts.Length;
         for (int i = 0; i < n; i++)
         {
-            if (skip?.Invoke(i) == true) continue;
+            if (skip?.Invoke(i) == true || _onBridge[i]) continue;
             int j = (i + 1) % n;
             SVector2 ni = VertexNormal(pts, i);
             SVector2 nj = VertexNormal(pts, j);
@@ -115,6 +147,7 @@ public static class TrackBuilder
         int n = pts.Length;
         for (int i = 0; i < n; i++)
         {
+            if (_onBridge[i]) continue;
             int j = (i + 1) % n;
             SVector2 ni = VertexNormal(pts, i);
             SVector2 nj = VertexNormal(pts, j);

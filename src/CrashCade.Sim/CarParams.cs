@@ -39,8 +39,7 @@ public sealed class CarParams
     [Tunable(0.1f, 3, "Drift", "Tid til boost nivå 1")] public float DriftTier1Time = 0.7f;
     [Tunable(0.1f, 5, "Drift", "Tid til boost nivå 2")] public float DriftTier2Time = 1.6f;
 
-    [Tunable(0, 3, "Boost", "Boost-lengde nivå 1")] public float BoostDurationTier1 = 0.6f;
-    [Tunable(0, 3, "Boost", "Boost-lengde nivå 2")] public float BoostDurationTier2 = 1.2f;
+    [Tunable(0, 3, "Boost", "Lagret boost: lengde (s)")] public float BoostChargeTime = 0.8f;
     [Tunable(0, 30, "Boost", "Ekstra toppfart")] public float BoostExtraSpeed = 10f;
     [Tunable(0, 150, "Boost", "Boost-akselerasjon")] public float BoostAcceleration = 60f;
 
@@ -73,13 +72,15 @@ public sealed class CarParams
     [Tunable(30, 400, "Innhenting", "Forsprang for full motvind (m)")] public float LeaderHeadwindLead = 80f;
     [Tunable(0, 1, "Innhenting", "Andel medvind for sikker turbo")] public float TurboGuaranteeShare = 0.75f;
     [Tunable(0.2f, 4, "Innhenting", "Tid i slipstrøm til boost (s)")] public float SlipstreamTime = 1.3f;
-    [Tunable(0, 3, "Innhenting", "Slipstrøm-boost (s)")] public float SlipstreamBoost = 0.8f;
     [Tunable(5, 30, "Innhenting", "Slipstrøm-rekkevidde (m)")] public float SlipstreamRange = 16f;
 
     [Tunable(0, 3, "Bane", "Boostfelt (s)")] public float PadBoostTime = 1.0f;
     [Tunable(0, 1, "Bane", "Hopp per m/s")] public float JumpSpeedFactor = 0.32f;
     [Tunable(5, 80, "Bane", "Tyngdekraft")] public float Gravity = 32f;
     [Tunable(0, 1, "Bane", "Styring i lufta")] public float AirSteer = 0.45f;
+    [Tunable(0.3f, 4, "Bane", "Plask: tid i maten (s)")] public float FallDuration = 1.3f;
+    [Tunable(0, 6, "Bane", "Sirup: brems per sekund")] public float SyrupDrag = 2.2f;
+    [Tunable(0, 1, "Bane", "Sirup: toppfart (andel)")] public float SyrupMaxSpeed = 0.45f;
 
     [Tunable(0, 4, "Gjenstander", "Turbo (s)")] public float TurboTime = 1.8f;
     [Tunable(2, 20, "Gjenstander", "Fjærsprett-fart opp")] public float SpringJumpSpeed = 11f;

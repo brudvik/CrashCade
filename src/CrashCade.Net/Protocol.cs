@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 7;
+    public const ushort Version = 8;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;
@@ -221,7 +221,7 @@ public static class Codec
         steer = r.ReadFloat();
         s.DizzyTime = r.ReadFloat();
         s.LastHit = (HitKind)r.ReadByte();
-        s.Height = Math.Clamp(r.ReadFloat(), 0f, 20f);
+        s.Height = Math.Clamp(r.ReadFloat(), -5f, 20f);
 
         // Timers for other players' cars are only needed for show, so a flag is enough.
         s.SkidTime = (flags & 4) != 0 ? 0.1f : 0f;

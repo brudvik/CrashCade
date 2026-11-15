@@ -20,6 +20,9 @@ public partial class MainMenu : CanvasLayer
     /// <summary>The catch-up level was changed (0 little, 1 normal, 2 a lot).</summary>
     public event Action<int>? CatchUpChanged;
 
+    /// <summary>The track was changed (a <see cref="CrashCade.Sim.TrackId"/>).</summary>
+    public event Action<int>? TrackChanged;
+
     /// <summary>Races per championship was changed (1, 3 or 5).</summary>
     public event Action<int>? SeriesLengthChanged;
     public event Action? QuitRequested;
@@ -34,7 +37,7 @@ public partial class MainMenu : CanvasLayer
 
     public string PlayerName => _name.Text.Trim();
 
-    /// <summary>Puts the controller/keyboard focus on "Spill mot bots".</summary>
+    /// <summary>Puts the controller/keyboard focus on "Spill".</summary>
     public void FocusDefault() => Callable.From(() => _play.GrabFocus()).CallDeferred();
     public string Address => _address.Text.Trim();
 
@@ -80,14 +83,15 @@ public partial class MainMenu : CanvasLayer
         _name = new LineEdit { Text = settings.Name, PlaceholderText = Loc.T("Hva skal de andre se?"), MaxLength = 16 };
         layout.AddChild(_name);
 
+        layout.AddChild(Choice("Bane:", ["Lekerommet", "Kjøkkenet"], settings.Track, track => TrackChanged?.Invoke(track)));
         layout.AddChild(Choice("Bots:", ["Lett", "Normal", "Vanskelig"], settings.BotDifficulty, level => DifficultyChanged?.Invoke(level)));
         layout.AddChild(Choice("Innhenting:", ["Litt", "Normal", "Mye"], settings.CatchUp, level => CatchUpChanged?.Invoke(level)));
         int[] lengths = [1, 3, 5];
         layout.AddChild(Choice("Løp:", ["1", "3", "5"], Math.Max(0, Array.IndexOf(lengths, settings.SeriesLength)), index => SeriesLengthChanged?.Invoke(lengths[index])));
 
-        _play = MakeButton(Loc.T("Spill mot bots"), () => OfflineRequested?.Invoke());
+        _play = MakeButton(Loc.T("Spill"), () => OfflineRequested?.Invoke());
         layout.AddChild(_play);
-        layout.AddChild(MakeButton(Loc.T("Host spill"), () => HostRequested?.Invoke()));
+        layout.AddChild(MakeButton(Loc.T("Spill med venner"), () => HostRequested?.Invoke()));
 
         var join = new HBoxContainer();
         _address = new LineEdit { Text = settings.Address, PlaceholderText = Loc.T("Romkode eller IP-adresse"), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
@@ -129,7 +133,7 @@ public partial class MainMenu : CanvasLayer
 
     public void SetSteamStatus(string text) => _steam.Text = Loc.T(text);
 
-    /// <summary>A label and a drop-down with three levels.</summary>
+    /// <summary>A label and a drop-down with a few choices.</summary>
     private static HBoxContainer Choice(string label, string[] levels, int selected, Action<int> changed)
     {
         var row = new HBoxContainer();

@@ -63,6 +63,9 @@ public sealed class RaceClient : IRaceSession
 
     /// <summary>The host's choices, for the lobby.</summary>
     public BotDifficulty HostBotDifficulty { get; private set; }
+
+    /// <summary>The track the host chose (from the lobby).</summary>
+    public TrackId HostTrack { get; private set; }
     public CatchUpLevel HostCatchUp { get; private set; }
     public int HostSeriesLength { get; private set; } = 1;
     public IReadOnlyList<LobbyPlayer> Players { get; private set; } = [];
@@ -220,6 +223,7 @@ public sealed class RaceClient : IRaceSession
         HostBotDifficulty = (BotDifficulty)Math.Min(r.ReadByte(), (byte)2);
         HostCatchUp = (CatchUpLevel)Math.Min(r.ReadByte(), (byte)2);
         HostSeriesLength = Math.Max((int)r.ReadByte(), 1);
+        HostTrack = TrackLayouts.FromByte(r.ReadByte());
         int count = r.ReadByte();
         var players = new List<LobbyPlayer>(count);
         for (int i = 0; i < count; i++)
@@ -234,6 +238,7 @@ public sealed class RaceClient : IRaceSession
     {
         int raceId = r.ReadInt();
         int seed = r.ReadInt();
+        TrackId track = TrackLayouts.FromByte(r.ReadByte());
         int seriesRace = r.ReadByte();
         int seriesLength = r.ReadByte();
         int laps = r.ReadByte();
@@ -241,7 +246,7 @@ public sealed class RaceClient : IRaceSession
         CarParams parameters = r.ReadCarParams();
         int count = r.ReadByte();
 
-        var world = new World(TrackLayouts.Toybox(), seed);
+        var world = new World(TrackLayouts.Create(track), seed);
         var colors = new byte[count];
         RaceCar? local = null;
         int bots = 0;

@@ -57,6 +57,13 @@ public sealed class RaceCar
     /// <summary>The use-item button was down last tick (items fire on press, not while held).</summary>
     internal bool UseItemWasDown;
 
+    /// <summary>The boost button was down last tick.</summary>
+    internal bool BoostWasDown;
+
+    /// <summary>The gift-box row this car last got a gift from, and when: one gift per row per pass.</summary>
+    internal int LastGiftRow = -1;
+    internal float LastGiftAt = -10f;
+
     /// <summary>Marble patches this car has dropped this race, for unique ids.</summary>
     internal int DropCount;
 
@@ -94,6 +101,9 @@ public sealed class RaceCar
         BestLapTime = null;
         FinishTime = null;
         UseItemWasDown = false;
+        BoostWasDown = false;
+        LastGiftRow = -1;
+        LastGiftAt = -10f;
         DropCount = 0;
         LapTouchedWall = false;
         FlownOver.Clear();
@@ -287,7 +297,11 @@ public sealed class World
             car.State.Events = CarEvents.None;
             car.State.ImpactSpeed = 0f;
 
-            if (car.Simulated)
+            if (car.Simulated && car.State.FallTime > 0f)
+            {
+                Sink(car);
+            }
+            else if (car.Simulated)
             {
                 CarParams p = car.Params;
                 float gap = leader - car.Laps.RaceDistance;
@@ -305,10 +319,13 @@ public sealed class World
                 TrackCollision.Resolve(ref car.State, p, Track, ref car.TrackHint);
                 TrackHazards.BoostPads(ref car.State, p, Track);
                 TrackHazards.Ramps(ref car.State, car.PreviousState.TrackDistance, p, Track);
+                TrackHazards.Surfaces(ref car.State, p, Track, TickDelta);
                 if (train.Phase == TrainPhase.Closed) TrackHazards.ClosedCrossing(ref car.State, p, Track);
                 if (ball is { } b) TrackHazards.HitByBall(ref car.State, p, b);
                 UseItem(car);
+                FireBoost(car);
                 Slipstream(car);
+                if (TrackHazards.OffBridge(car.State, p, Track)) StartFall(car);
             }
             else
             {
@@ -329,6 +346,7 @@ public sealed class World
                 RaceCar a = _cars[i];
                 RaceCar b = _cars[j];
                 if (!a.Simulated && !b.Simulated) continue;
+                if (a.State.Falling || b.State.Falling) continue;
 
                 // One flying over the other.
                 if (MathF.Abs(a.State.Height - b.State.Height) > 1f)
@@ -366,6 +384,47 @@ public sealed class World
         Tick++;
     }
 
+    /// <summary>Off the edge of a bridge: the car drops into the food and the drive is lost for a moment.</summary>
+    private static void StartFall(RaceCar car)
+    {
+        ref CarState s = ref car.State;
+        s.FallTime = TickDelta;
+        s.Drifting = false;
+        s.DriftDirection = 0;
+        s.DriftTime = 0f;
+        s.BoostTime = 0f;
+        s.Events |= CarEvents.FellIn;
+        car.LapTouchedWall = true;
+    }
+
+    /// <summary>Sinking into the food, then back up on the deck where it fell in.</summary>
+    private void Sink(RaceCar car)
+    {
+        ref CarState s = ref car.State;
+        CarParams p = car.Params;
+        s.FallTime += TickDelta;
+        s.Velocity *= 0.9f;
+        s.Position += s.Velocity * TickDelta;
+        s.YawRate = 0f;
+        s.VerticalSpeed = 0f;
+        s.Height = -MathF.Min(2.5f, s.FallTime * 3f);
+        TrackQuery q = Track.Query(s.Position, car.TrackHint);
+        car.TrackHint = q.Segment;
+        s.TrackDistance = q.Distance;
+        s.Lateral = q.Lateral;
+        if (s.FallTime < p.FallDuration) return;
+
+        float center = Track.Features.BridgeAt(Track, s.TrackDistance)?.Center ?? 0f;
+        CarPhysics.ResetToTrack(ref s, Track, ref car.TrackHint);
+        (_, Vector2 tangent) = Track.SampleAt(s.TrackDistance);
+        s.Position += new Vector2(-tangent.Y, tangent.X) * center;
+        s.Lateral = center;
+        s.FallTime = 0f;
+        s.ProtectedTime = p.ProtectionTime;
+        s.Events |= CarEvents.Respawned;
+        car.PreviousState = s;
+    }
+
     /// <summary>Turns what happened to a car this tick into style points.</summary>
     private void CollectScoreEvents(RaceCar car)
     {
@@ -373,7 +432,8 @@ public sealed class World
         if ((e & CarEvents.ItemPickup) != 0) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Pickup));
         if ((e & CarEvents.Jumped) != 0) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Jump));
         if ((e & CarEvents.SlipstreamBoost) != 0) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Slipstream));
-        bool driftBoost = (e & CarEvents.BoostStarted) != 0 && (e & (CarEvents.PadBoost | CarEvents.SlipstreamBoost | CarEvents.ItemUsed)) == 0;
+        // A long drift scores when it is finished, whether the boost fits in the store or not.
+        bool driftBoost = (e & (CarEvents.BoostEarned | CarEvents.BoostWasted)) != 0 && (e & CarEvents.SlipstreamBoost) == 0;
         if (driftBoost && car.State.LastBoostTier == 2) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Boost));
         if ((e & CarEvents.ItemUsed) != 0 && car.PreviousState.Item == ItemKind.Joker) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Joker));
 
@@ -425,8 +485,22 @@ public sealed class World
         }
 
         s.Events |= CarEvents.ItemUsed;
-        s.Item = ItemKind.None;
-        s.ItemHeldTime = 0f;
+        s.ShiftItems();
+    }
+
+    /// <summary>Fires one stored boost on a press. Boosts fired back to back add up, to at most three boosts' worth.</summary>
+    private static void FireBoost(RaceCar car)
+    {
+        ref CarState s = ref car.State;
+        bool pressed = car.Input.Boost && !car.BoostWasDown;
+        car.BoostWasDown = car.Input.Boost;
+        if (!pressed || s.BoostCharges <= 0 || s.SpinTime > 0f || s.Falling) return;
+
+        float charge = car.Params.BoostChargeTime;
+        s.BoostCharges--;
+        s.BoostTime = MathF.Min(s.BoostTime + charge, charge * CarState.MaxBoostCharges);
+        s.LastBoostTier = 2;
+        s.Events |= CarEvents.BoostStarted | CarEvents.BoostFired;
     }
 
     /// <summary>Tucked in close behind another car, a boost charges up.</summary>
@@ -441,7 +515,7 @@ public sealed class World
             Vector2 right = s.Right;
             foreach (RaceCar other in _cars)
             {
-                if (other == car || other.State.Airborne) continue;
+                if (other == car || other.State.Airborne || other.State.Falling) continue;
                 Vector2 d = other.State.Position - s.Position;
                 float along = Vector2.Dot(d, forward);
                 if (along < 2.5f || along > p.SlipstreamRange) continue;
@@ -456,9 +530,8 @@ public sealed class World
         if (s.SlipCharge >= p.SlipstreamTime)
         {
             s.SlipCharge = 0f;
-            s.BoostTime = MathF.Max(s.BoostTime, p.SlipstreamBoost);
-            s.LastBoostTier = 1;
-            s.Events |= CarEvents.BoostStarted | CarEvents.SlipstreamBoost;
+            s.EarnBoost(1, 1);
+            s.Events |= CarEvents.SlipstreamBoost;
         }
     }
 
@@ -477,20 +550,32 @@ public sealed class World
                 Vector2 box = TrackFeatures.BoxPosition(Track, rows[r], i);
                 foreach (RaceCar car in _cars)
                 {
-                    if (car.State.Height > 1.5f) continue;
+                    if (car.State.Height > 1.5f || car.State.Falling) continue;
                     float reach = car.Params.Radius + TrackFeatures.ItemBoxRadius;
                     if (Vector2.DistanceSquared(car.State.Position, box) > reach * reach) continue;
 
                     _boxReadyAt[r][i] = Clock + car.Params.ItemBoxRespawn;
                     car.State.Events |= CarEvents.ItemPickup;
                     car.State.LastBox = r * 16 + i;
-                    if (car.Simulated && car.State.Item == ItemKind.None)
+                    // Two boxes touched side by side in one row still give only one gift.
+                    bool sameRow = car.LastGiftRow == r && Clock - car.LastGiftAt < 1.5f;
+                    if (car.Simulated && !sameRow)
+                    {
+                        car.LastGiftRow = r;
+                        car.LastGiftAt = Clock;
+                    }
+
+                    if (car.Simulated && !sameRow && car.State.ItemCount >= CarState.MaxItems)
+                    {
+                        car.State.Events |= CarEvents.ItemStoreFull;
+                    }
+                    else if (car.Simulated && !sameRow)
                     {
                         // Far behind: always a turbo, so a weaker driver gets back into the race.
                         bool farBehind = car.Params.CatchUpMaxBonus > 0f && car.State.CatchUp >= car.Params.CatchUpMaxBonus * car.Params.TurboGuaranteeShare;
-                        ItemKind item = ItemRoll.Pick(PlaceOf(car), _cars.Count, _rng.NextSingle(), _rng.NextSingle(), car.JokerAllowed);
-                        car.State.Item = farBehind && item != ItemKind.Joker ? ItemKind.Turbo : item;
-                        car.State.ItemHeldTime = 0f;
+                        bool jokerAllowed = car.JokerAllowed && !car.State.Carries(ItemKind.Joker);
+                        ItemKind item = ItemRoll.Pick(PlaceOf(car), _cars.Count, _rng.NextSingle(), _rng.NextSingle(), jokerAllowed);
+                        car.State.AddItem(farBehind && item != ItemKind.Joker ? ItemKind.Turbo : item);
                     }
 
                     break;
@@ -511,7 +596,7 @@ public sealed class World
             {
                 var key = (patch.Id, car.Id);
                 float reach = patch.Radius + car.Params.Radius * 0.4f;
-                bool inside = car.State.Height < 0.4f && Vector2.DistanceSquared(car.State.Position, patch.Position) < reach * reach;
+                bool inside = car.State.Height < 0.4f && !car.State.Falling && Vector2.DistanceSquared(car.State.Position, patch.Position) < reach * reach;
                 if (!inside)
                 {
                     _inPatch.Remove(key);

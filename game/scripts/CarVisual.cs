@@ -483,7 +483,9 @@ public partial class CarVisual : Node3D
     /// <summary>Keeps the contact shadow on the ground while the car hops, shrinking it as the car rises.</summary>
     private void PlaceContactShadow()
     {
-        float lift = _hop + _height;
+        // Sinking into the food (negative height): no shadow on top of the sauce.
+        _contactShadow.Visible = _height > -0.05f;
+        float lift = Mathf.Max(0f, _hop + _height);
         float shrink = 1f / (1f + lift * 0.35f);
         _contactShadow.Position = new Vector3(0, 0.065f - lift, 0);
         _contactShadow.Scale = new Vector3(shrink, 1f, shrink);

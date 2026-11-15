@@ -32,7 +32,8 @@
 CrashCade is an arcade racer where the race is only half the fun. Up to eight toy cars with cartoon faces race on a
 road mat across a giant playroom floor, past spectators, building blocks and crayons. You drift for boosts, ride in
 each other's slipstream, jump off a picture book, squeeze through a gap in the toy blocks, wait for the toy train and
-dodge the big beach ball. Gift boxes hand out marbles, springs, turbos and the rare joker.
+dodge the big beach ball. Or race in the kitchen, across a thin ruler bridge over a dish of spaghetti. Gift boxes hand
+out marbles, springs, turbos and the rare joker.
 
 Crossing the line first isn't everything: knocking others into a spin, jumping, collecting gifts and driving clean
 laps all score points, so the winner of a championship is the one with the **most points**. Players who fall behind
@@ -42,8 +43,10 @@ at the same table.
 ## Features
 
 **Racing**
-- Arcade handling with drifting: hold drift through a corner, let go for a boost (longer drift, bigger boost)
-- Slipstream: tuck in behind another car to charge a boost
+- Arcade handling with drifting: hold drift through a corner and let go to earn a boost (a long drift earns two)
+- Slipstream: tuck in behind another car to earn a boost
+- Boosts go into a store of up to three, shown at the bottom of the screen. Fire them when you want; fired back to
+  back, they stack
 - Catch-up help for whoever is behind ("tailwind"), a little headwind for a runaway leader, and a guaranteed turbo
   when you are far behind. Choose *Little*, *Normal* or *A lot* in the menu
 - Car-on-car knocks that depend on where you hit: bumps, rear pushes, side spins, PIT manoeuvres and head-ons
@@ -54,11 +57,18 @@ at the same table.
 - A giant beach ball that rolls across the road at random
 - The train and the ball come at the same moments for every player online, without extra network traffic
 
+**The track: the Kitchen**
+- A thin ruler bridge with no rails over a dish of spaghetti and meatballs: drive off the edge and you splash in
+- Butter on the road is slippery, syrup is sticky
+- A cutting board to jump off, sugar cubes that let one car through, and a rolling orange
+- Choose the track in the main menu; when you host, everyone races on yours
+
 **Gifts**
 - **Marbles**: drop them behind you, and whoever drives into them spins
 - **Spring**: jump over cars and obstacles
 - **Turbo**: full speed ahead. Mostly for those at the back
 - **Joker**: all your points in this race count double. Rare, and blocked for two races after you use it
+- Carry up to three gifts; the oldest is used first. Each row of boxes gives one gift per pass
 
 **Points and championships**
 - Place points (10 / 7 / 5 / 3 …) plus style points for spins, gifts, jumps, drift boosts, slipstreams, fly-overs,
@@ -75,7 +85,7 @@ at the same table.
 - Your own names for the bots. When you host, everyone sees them
 
 **Look and sound**
-- Toon shading with ink outlines, coloured shadows and a wooden playroom floor
+- Toon shading with ink outlines, coloured shadows, a wooden playroom floor and a tiled kitchen
 - Comic-book shouts (*CRASH!*, *BOING!*), confetti, skid marks, squash and stretch
 - Theme song *CrashCade Theme* by Kjell Arne Brudvik. Every sound effect is synthesised in code
 
@@ -121,6 +131,7 @@ auto-accelerate mode. Ideas and feedback are very welcome.
 | Brake / reverse | S / ↓ | LT or B |
 | Steer | A D / ← → | Left stick / D-pad |
 | Drift | Space / Shift (or brake while steering) | RB |
+| Fire a boost | Q / Enter | LB / Y |
 | Use gift | E / Ctrl | X |
 | Back on track | R | Back |
 | Pause | Esc | Start |

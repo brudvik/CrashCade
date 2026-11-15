@@ -32,8 +32,13 @@ public partial class Playroom : Node3D
         new(0.5f, 0.34f, 0.22f),
     ];
 
-    /// <summary>Where the podium (and the menu showcase) stands: open floor in the infield.</summary>
-    public static readonly Vector3 PodiumCenter = new(0, 0, -28);
+    private static readonly Vector3 PlayroomPodium = new(0, 0, -28);
+
+    /// <summary>
+    /// Where the podium (and the menu showcase) stands: open floor in the infield of the track built last.
+    /// Static because there is only ever one scene, and the cars and camera need it from anywhere.
+    /// </summary>
+    public static Vector3 PodiumCenter { get; private set; } = PlayroomPodium;
 
     private readonly List<Node3D> _spinningTops = [];
     private readonly List<Spectator> _spectators = [];
@@ -52,8 +57,18 @@ public partial class Playroom : Node3D
         _lightRed = Toon.Glow(new Color(1f, 0.15f, 0.1f), 4f);
         _lightGreen = Toon.Glow(new Color(0.2f, 1f, 0.3f), 4f);
 
-        AddChild(Floor());
-        AddChild(Rug());
+        bool kitchen = track.Id == TrackId.Kitchen;
+        PodiumCenter = kitchen ? KitchenPodium : PlayroomPodium;
+        if (kitchen)
+        {
+            AddChild(KitchenFloor());
+        }
+        else
+        {
+            AddChild(Floor());
+            AddChild(Rug());
+        }
+
         AddChild(TrackBuilder.Build(track));
         Props = new TrackProps { Name = "Props" };
         AddChild(Props);
@@ -62,7 +77,8 @@ public partial class Playroom : Node3D
         AddChild(Bunting(track));
         AddChild(Podium());
         AddSpectators(track);
-        ScatterToys(track);
+        if (kitchen) ScatterKitchen(track);
+        else ScatterToys(track);
     }
 
     public override void _Process(double delta) => Animate((float)delta);
@@ -278,7 +294,9 @@ public partial class Playroom : Node3D
             }
         }
 
-        for (float d = 175f; d <= 215f; d += 2.6f)
+        // A second group on the outside of a slow corner.
+        (float from, float to) = track.Id == TrackId.Kitchen ? (452f, 488f) : (175f, 215f);
+        for (float d = from; d <= to; d += 2.6f)
         {
             (SVector2 p, SVector2 t) = track.SampleAt(d);
             var n = new SVector2(-t.Y, t.X);
@@ -351,7 +369,9 @@ public partial class Playroom : Node3D
 
     private static bool IsFree(Track track, SVector2 pos, float radius)
     {
-        if (MathF.Abs(track.Query(pos).Lateral) < track.HalfWidth + TrackBuilder.RailThickness + radius + 2.5f) return false;
+        TrackQuery q = track.Query(pos);
+        float clear = track.Features.BridgeAt(track, q.Distance) != null ? TrackProps.DishMargin + 2f : TrackBuilder.RailThickness + 2.5f;
+        if (MathF.Abs(q.Lateral) < track.HalfWidth + radius + clear) return false;
         if (track.Features.Crossing is { } crossing)
         {
             (SVector2 c, SVector2 t) = track.SampleAt(crossing.Distance);
@@ -507,12 +527,13 @@ public partial class Playroom : Node3D
         return stack;
     }
 
-    private static MeshInstance3D Mesh(Mesh mesh, Material material, Vector3 position, Vector3? rotationDegrees = null) => new()
+    private static MeshInstance3D Mesh(Mesh mesh, Material material, Vector3 position, Vector3? rotationDegrees = null, Vector3? scale = null) => new()
     {
         Mesh = mesh,
         MaterialOverride = material,
         Position = position,
         RotationDegrees = rotationDegrees ?? Vector3.Zero,
+        Scale = scale ?? Vector3.One,
     };
 
     /// <summary>A toy peg figure that sways, and jumps when a car goes by.</summary>

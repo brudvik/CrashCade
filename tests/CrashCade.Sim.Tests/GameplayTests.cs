@@ -372,4 +372,34 @@ public class GameplayTests
         Assert.True(TurboCount(1) < 50);
         Assert.True(TurboCount(4) > 400);
     }
+
+    [Theory]
+    [InlineData(BotDifficulty.Easy)]
+    [InlineData(BotDifficulty.Normal)]
+    public void Easier_bots_drive_around_a_slow_car_instead_of_into_it(BotDifficulty difficulty)
+    {
+        int Touches(float avoid)
+        {
+            var world = new World(TrackLayouts.Toybox());
+            RaceCar slow = world.AddCar(new CarParams());
+            RaceCar bot = world.AddCar(new CarParams());
+            bot.IsBot = true;
+            bot.Skill = BotSkill.For(difficulty) with { AvoidCars = avoid };
+            Place(world, slow, 330f, 0f, 6f);
+            Place(world, bot, 300f, 0f, 14f);
+            int touches = 0;
+            Run(world, 6f, () =>
+            {
+                slow.Input = AutoPilot.Drive(slow.State, world.Track, slow.TrackHint) with { Throttle = 0.3f };
+                bot.Input = AutoPilot.Drive(bot, world);
+                if (Vector2.Distance(slow.State.Position, bot.State.Position) < slow.Params.Radius + bot.Params.Radius + 0.05f) touches++;
+            });
+            return touches;
+        }
+
+        int without = Touches(0f);
+        int with = Touches(BotSkill.For(difficulty).AvoidCars);
+        Assert.True(without > 0, "The setup should make a bot without avoidance hit the slow car.");
+        Assert.True(with < without, $"Touch ticks: {with} with avoidance, {without} without.");
+    }
 }
