@@ -131,8 +131,9 @@ All keyboard keys can be changed in **Settings → Controls**.
 ## Getting started
 
 ### Play
-Build a Windows version (see below) and unzip `export/CrashCade-windows.zip`. Steam is optional: without it, you can
-still play offline and online by IP address.
+Download `CrashCade-windows.zip` from the [latest release](../../releases/latest), unzip it and run `CrashCade.exe`.
+Steam is optional: without it, you can still play offline and online by IP address (UDP port 7777). Everyone in an
+online game needs the same version.
 
 ### Build from source
 Requirements:
