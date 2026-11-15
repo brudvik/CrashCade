@@ -28,6 +28,15 @@ public partial class Hud : CanvasLayer
     private Label _resultsFooter = null!;
     private VBoxContainer _awards = null!;
     private Minimap _minimap = null!;
+    private PanelContainer _itemSlot = null!;
+    private Label _itemName = null!;
+    private Label _catchUp = null!;
+    private Panel _slipMeter = null!;
+    private ColorRect _slipFill = null!;
+    private ItemKind _shownItem;
+    private Label _help = null!;
+    private Label _itemHint = null!;
+    private int _keysVersion = -1;
 
     private int _shownPosition;
     private int _pendingPosition;
@@ -67,30 +76,32 @@ public partial class Hud : CanvasLayer
         _center = CenteredLabel(UiTheme.Shout(150, Colors.White, comic: true), -330, -130);
         _subCenter = CenteredLabel(UiTheme.Shout(34, UiTheme.Gold), -130, -80);
 
-        AddChild(new Label
+        _help = new Label
         {
-            Text = "W/↑ gass   S/↓ brems   A D/← → styr   Mellomrom/Shift drift (eller brems + sving)\nR tilbake på banen   F1/Tab tuning   M musikk   F3 FPS   Esc til menyen   •   Håndkontroller: RT/LT, venstre stikke, RB drift",
             LabelSettings = new LabelSettings { Font = UiTheme.Body, FontSize = 15, OutlineSize = 5, OutlineColor = UiTheme.Ink, FontColor = new Color(1, 1, 1, 0.9f) },
             AnchorTop = 1, AnchorBottom = 1, OffsetTop = -50, OffsetLeft = 24,
-        });
+        };
+        AddChild(_help);
 
         BuildDriftMeter();
+        BuildItemSlot();
         BuildResults();
     }
 
     public void SetTrack(Track track) => _minimap.SetTrack(track);
 
-    public void UpdateFrom(IRaceView race, RaceCar player, string rematchHint, IRaceSession session)
+    public void UpdateFrom(IRaceView race, RaceCar player, IRaceSession session)
     {
-        _resultsFooter.Text = rematchHint;
+        _resultsFooter.Text = RematchHint(session);
+        if (_keysVersion != GameInput.Version) RefreshKeyHints();
         CarState s = player.State;
-        _speed.Text = $"{Mathf.RoundToInt(s.Velocity.Length() * 3.6f)} KM/T";
+        _speed.Text = Loc.F("{0} KM/T", Mathf.RoundToInt(s.Velocity.Length() * 3.6f));
 
         int count = race.Standings().Count;
         int position = StablePosition(race.PositionOf(player));
         _position.Text = position.ToString();
         _position.LabelSettings.FontColor = UiTheme.PositionColor(position);
-        _positionTotal.Text = $"AV {count}";
+        _positionTotal.Text = Loc.F("AV {0}", count);
 
         int lap = Math.Min(player.Laps.LapsCompleted + 1, race.Laps);
         if (lap != _shownLap)
@@ -99,11 +110,12 @@ public partial class Hud : CanvasLayer
             Pop(_lap, 1.35f);
         }
 
-        _lap.Text = $"RUNDE {lap}/{race.Laps}";
-        _times.Text = $"{FormatTime(race.RaceTime)}   Beste: {FormatTime(player.BestLapTime)}";
+        _lap.Text = Loc.F("RUNDE {0}/{1}", lap, race.Laps);
+        _times.Text = Loc.F("{0}   Beste: {1}", FormatTime(race.RaceTime), FormatTime(player.BestLapTime));
 
         UpdateCenterText(race, player, position);
         UpdateDriftMeter(player);
+        UpdateItemSlot(player);
         UpdateResults(race, player, session.Cars);
         _minimap.UpdateDots(session, player);
     }
@@ -125,6 +137,94 @@ public partial class Hud : CanvasLayer
         _driftMeter.AddChild(_driftFill);
     }
 
+    /// <summary>The carried gift (bottom left), the catch-up tailwind (above the speed) and the slipstream meter.</summary>
+    private void BuildItemSlot()
+    {
+        var style = new StyleBoxFlat { BgColor = new Color(0.08f, 0.06f, 0.14f, 0.85f), BorderColor = UiTheme.Ink };
+        style.SetCornerRadiusAll(16);
+        style.SetBorderWidthAll(5);
+        style.ContentMarginLeft = 18;
+        style.ContentMarginRight = 18;
+        style.ContentMarginTop = 6;
+        style.ContentMarginBottom = 8;
+        _itemSlot = new PanelContainer
+        {
+            AnchorTop = 1, AnchorBottom = 1,
+            OffsetLeft = 24, OffsetTop = -150, OffsetBottom = -70,
+            Visible = false,
+        };
+        _itemSlot.AddThemeStyleboxOverride("panel", style);
+        AddChild(_itemSlot);
+        var column = new VBoxContainer();
+        _itemSlot.AddChild(column);
+        _itemName = new Label { LabelSettings = UiTheme.Shout(34, UiTheme.Gold, comic: true) };
+        column.AddChild(_itemName);
+        _itemHint = new Label { LabelSettings = UiTheme.Shout(15, new Color(0.85f, 0.88f, 1f)) };
+        column.AddChild(_itemHint);
+
+        _catchUp = new Label
+        {
+            AnchorLeft = 1, AnchorRight = 1, AnchorTop = 1, AnchorBottom = 1,
+            OffsetLeft = -300, OffsetRight = -30, OffsetTop = -130, OffsetBottom = -96,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            LabelSettings = UiTheme.Shout(24, new Color(0.45f, 0.9f, 1f)),
+        };
+        AddChild(_catchUp);
+
+        var meterStyle = new StyleBoxFlat { BgColor = new Color(0.08f, 0.06f, 0.14f, 0.85f), BorderColor = UiTheme.Ink };
+        meterStyle.SetCornerRadiusAll(8);
+        meterStyle.SetBorderWidthAll(3);
+        _slipMeter = new Panel
+        {
+            AnchorLeft = 0.5f, AnchorRight = 0.5f, AnchorTop = 1, AnchorBottom = 1,
+            OffsetLeft = -110, OffsetRight = 110, OffsetTop = -78, OffsetBottom = -64,
+            ClipContents = true,
+            Visible = false,
+        };
+        _slipMeter.AddThemeStyleboxOverride("panel", meterStyle);
+        AddChild(_slipMeter);
+        _slipFill = new ColorRect { AnchorBottom = 1, OffsetLeft = 3, OffsetTop = 3, OffsetBottom = -3, Color = new Color(0.55f, 0.95f, 1f) };
+        _slipMeter.AddChild(_slipFill);
+        _slipMeter.AddChild(new Label
+        {
+            Text = Loc.T("SLIPSTRØM"),
+            AnchorRight = 1, AnchorBottom = 1, OffsetTop = -22,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            LabelSettings = UiTheme.Shout(15, Colors.White),
+        });
+    }
+
+    private void UpdateItemSlot(RaceCar player)
+    {
+        CarState s = player.State;
+        if (s.Item != _shownItem)
+        {
+            _shownItem = s.Item;
+            _itemSlot.Visible = s.Item != ItemKind.None;
+            _itemName.Text = Loc.T(s.Item switch
+            {
+                ItemKind.Marbles => "KLINKEKULER",
+                ItemKind.Spring => "FJÆRSPRETT",
+                ItemKind.Turbo => "TURBO!",
+                _ => "",
+            });
+            _itemName.LabelSettings.FontColor = s.Item switch
+            {
+                ItemKind.Marbles => new Color(0.55f, 0.8f, 1f),
+                ItemKind.Spring => new Color(0.6f, 1f, 0.45f),
+                _ => UiTheme.Gold,
+            };
+            if (s.Item != ItemKind.None) Pop(_itemSlot, 1.3f);
+        }
+
+        int bonus = Mathf.RoundToInt(s.CatchUp * 100f);
+        _catchUp.Text = bonus >= 2 && !player.Finished ? Loc.F("MEDVIND +{0} %", bonus) : "";
+
+        float slip = player.Params.SlipstreamTime > 0f ? s.SlipCharge / player.Params.SlipstreamTime : 0f;
+        _slipMeter.Visible = slip > 0.05f;
+        _slipFill.OffsetRight = 3f + (220f - 6f) * Mathf.Clamp(slip, 0f, 1f);
+    }
+
     private void BuildResults()
     {
         _results = new PanelContainer
@@ -138,7 +238,7 @@ public partial class Hud : CanvasLayer
         var layout = new VBoxContainer();
         layout.AddThemeConstantOverride("separation", 14);
         _results.AddChild(layout);
-        layout.AddChild(new Label { Text = "RESULTATER", HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = UiTheme.Shout(48, UiTheme.Gold, comic: true) });
+        layout.AddChild(new Label { Text = Loc.T("RESULTATER"), HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = UiTheme.Shout(48, UiTheme.Gold, comic: true) });
         _resultsGrid = new GridContainer { Columns = 3, SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
         _resultsGrid.AddThemeConstantOverride("h_separation", 24);
         _resultsGrid.AddThemeConstantOverride("v_separation", 6);
@@ -186,8 +286,8 @@ public partial class Hud : CanvasLayer
         switch (race.Phase)
         {
             case RacePhase.Countdown when race.CountdownRemaining > 3f:
-                center = "LEKEROMMET";
-                sub = "Gjør deg klar!";
+                center = Loc.T("LEKEROMMET");
+                sub = Loc.T("Gjør deg klar!");
                 color = UiTheme.Accent;
                 break;
             case RacePhase.Countdown:
@@ -195,19 +295,19 @@ public partial class Hud : CanvasLayer
                 color = Mathf.CeilToInt(race.CountdownRemaining) switch { 3 => new Color(1f, 0.35f, 0.3f), 2 => UiTheme.Accent, _ => UiTheme.Gold };
                 break;
             case RacePhase.Racing when race.PhaseTime < 1f:
-                center = "KJØR!";
+                center = Loc.T("KJØR!");
                 color = UiTheme.Go;
                 break;
             case RacePhase.Racing when player.Finished:
-                center = position == 1 ? "SEIER!" : $"{position}. PLASS!";
+                center = position == 1 ? Loc.T("SEIER!") : Loc.Place(position);
                 color = UiTheme.PositionColor(position);
-                sub = race.GraceRemaining is { } wait ? $"Venter på de andre … {Mathf.CeilToInt(wait)}" : "";
+                sub = race.GraceRemaining is { } wait ? Loc.F("Venter på de andre … {0}", Mathf.CeilToInt(wait)) : "";
                 break;
             case RacePhase.Racing when race.GraceRemaining is { } left:
-                sub = $"Løpet avsluttes om {Mathf.CeilToInt(left)}!";
+                sub = Loc.F("Løpet avsluttes om {0}!", Mathf.CeilToInt(left));
                 break;
             case RacePhase.Racing when player.Laps.LapsCompleted == race.Laps - 1 && race.Laps > 1 && race.PhaseTime > 1f:
-                center = player.CurrentLapTime < 2f ? "SISTE RUNDE!" : "";
+                center = player.CurrentLapTime < 2f ? Loc.T("SISTE RUNDE!") : "";
                 color = new Color(1f, 0.35f, 0.3f);
                 break;
         }
@@ -265,7 +365,7 @@ public partial class Hud : CanvasLayer
         {
             _awards.AddChild(new Label
             {
-                Text = $"★ {award.Title}: {award.Car.Name} ({award.Detail})",
+                Text = $"★ {AwardText(award)}",
                 HorizontalAlignment = HorizontalAlignment.Center,
                 LabelSettings = UiTheme.Shout(20, UiTheme.Gold),
             });
@@ -280,6 +380,42 @@ public partial class Hud : CanvasLayer
             _resultsGrid.AddChild(new Label { Text = st.Car.Name, LabelSettings = UiTheme.Shout(26, color) });
             _resultsGrid.AddChild(new Label { Text = time, LabelSettings = UiTheme.Shout(26, color), HorizontalAlignment = HorizontalAlignment.Right });
         }
+    }
+
+    private static string AwardText(RaceAward award)
+    {
+        (string title, string detail) = award.Kind switch
+        {
+            AwardKind.BumpKing => (Loc.T("Dultekongen"), Loc.Count(award.Count, "spant 1 bil", "spant {0} biler")),
+            AwardKind.Unluckiest => (Loc.T("Uheldigste sjåfør"), Loc.Count(award.Count, "spant rundt 1 gang", "spant rundt {0} ganger")),
+            _ => (Loc.T("Kamikaze"), Loc.Count(award.Count, "1 front mot front", "{0} front mot front")),
+        };
+        return $"{title}: {award.Car.Name} ({detail})";
+    }
+
+    private static string RematchHint(IRaceSession session)
+    {
+        if (session is not RaceClient client) return Loc.T("Enter / Start: omkamp");
+        int ready = client.Players.Count(p => p.Ready);
+        return client.LocalReady
+            ? Loc.F("Du er klar. Venter på de andre ({0}/{1})", ready, client.Players.Count)
+            : Loc.F("Enter / Start: klar for omkamp ({0}/{1} klare)", ready, client.Players.Count);
+    }
+
+    /// <summary>The key help line and the gift hint, from the player's own keys.</summary>
+    private void RefreshKeyHints()
+    {
+        _keysVersion = GameInput.Version;
+        _help.Text = Loc.F(
+            "{0} gass   {1} brems   {2}/{3} styr   {4} drift (eller brems + sving)   {5} bruk gave\n{6} tilbake på banen   F1/Tab tuning   M musikk   F3 FPS   Esc til menyen   •   Håndkontroller: RT/LT, venstre stikke, RB drift, X gave",
+            GameInput.Describe(GameInput.Accelerate),
+            GameInput.Describe(GameInput.Brake),
+            GameInput.Describe(GameInput.SteerLeft),
+            GameInput.Describe(GameInput.SteerRight),
+            GameInput.Describe(GameInput.Drift),
+            GameInput.Describe(GameInput.UseItem),
+            GameInput.Describe(GameInput.ResetCar));
+        _itemHint.Text = Loc.F("{0}: bruk", GameInput.Describe(GameInput.UseItem).Replace("/", " / ") + " / X");
     }
 
     /// <summary>A quick scale bounce for UI elements.</summary>

@@ -66,6 +66,23 @@ public sealed class CarParams
     [Tunable(0, 3, "Dulting", "Beskyttelse etter spinn (s)")] public float ProtectionTime = 1.2f;
     [Tunable(0, 2, "Dulting", "Svimmel etter smell (s)")] public float DizzyTime = 0.9f;
 
+    [Tunable(0, 0.4f, "Innhenting", "Maks medvind (andel)")] public float CatchUpMaxBonus = 0.12f;
+    [Tunable(10, 300, "Innhenting", "Avstand for full medvind (m)")] public float CatchUpFullGap = 90f;
+    [Tunable(0.2f, 4, "Innhenting", "Tid i slipstrøm til boost (s)")] public float SlipstreamTime = 1.3f;
+    [Tunable(0, 3, "Innhenting", "Slipstrøm-boost (s)")] public float SlipstreamBoost = 0.8f;
+    [Tunable(5, 30, "Innhenting", "Slipstrøm-rekkevidde (m)")] public float SlipstreamRange = 16f;
+
+    [Tunable(0, 3, "Bane", "Boostfelt (s)")] public float PadBoostTime = 1.0f;
+    [Tunable(0, 1, "Bane", "Hopp per m/s")] public float JumpSpeedFactor = 0.32f;
+    [Tunable(5, 80, "Bane", "Tyngdekraft")] public float Gravity = 32f;
+    [Tunable(0, 1, "Bane", "Styring i lufta")] public float AirSteer = 0.45f;
+
+    [Tunable(0, 4, "Gjenstander", "Turbo (s)")] public float TurboTime = 1.8f;
+    [Tunable(2, 20, "Gjenstander", "Fjærsprett-fart opp")] public float SpringJumpSpeed = 11f;
+    [Tunable(2, 30, "Gjenstander", "Klinkekuler varer (s)")] public float MarbleLifetime = 10f;
+    [Tunable(0.5f, 5, "Gjenstander", "Klinkekuler radius (m)")] public float MarbleRadius = 2.2f;
+    [Tunable(0, 4, "Gjenstander", "Ny gave etter (s)")] public float ItemBoxRespawn = 2.5f;
+
     public CarParams Clone() => (CarParams)MemberwiseClone();
 
     /// <summary>Copies every value from <paramref name="other"/> while keeping this instance (cars hold a reference to it).</summary>

@@ -171,9 +171,9 @@ public class CrashTests
 
         IReadOnlyList<RaceAward> awards = RaceAwards.Compute(world.Cars);
 
-        Assert.Contains(awards, w => w.Title == "Dultekongen" && w.Car == a);
-        Assert.Contains(awards, w => w.Title == "Uheldigste sjåfør" && w.Car == b);
-        Assert.DoesNotContain(awards, w => w.Title == "Kamikaze");
+        Assert.Contains(awards, w => w.Kind == AwardKind.BumpKing && w.Car == a && w.Count == 3);
+        Assert.Contains(awards, w => w.Kind == AwardKind.Unluckiest && w.Car == b && w.Count == 2);
+        Assert.DoesNotContain(awards, w => w.Kind == AwardKind.Kamikaze);
     }
 
     [Fact]

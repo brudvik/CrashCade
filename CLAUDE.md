@@ -13,6 +13,9 @@ The user writes in Norwegian; answer in Norwegian. Code, identifiers and comment
 
 - `src/CrashCade.Sim` — pure C# simulation, **no Godot types** (uses `System.Numerics`). Car physics, track,
   collisions, laps, autopilot, `World` (fixed 60 Hz tick), `Race` (Classic Race rules).
+  Gameplay: `TrackFeatures` (boost pads, narrowings, ramps, gift-box rows, train crossing, ball ranges; placed in
+  `TrackLayouts`), `Hazards` (train + ball schedule from race time and a seed), `Items` (marbles, spring, turbo;
+  position-weighted roll), `TrackHazards` (what they do to a car). Catch-up ("medvind") and slipstream live in `World`.
 - `src/CrashCade.Net` — networking, no Godot: `ITransport` (LiteNetLib + in-memory loopback), binary `Protocol`,
   `RaceServer` (host), `RaceClient` (player), `IRaceSession` (offline and online look the same to the game).
 - `src/CrashCade.Steam` — Steam: `SteamService` (init, AppID 480 for now), `SteamServerTransport`/`SteamClientTransport`
@@ -30,12 +33,14 @@ The user writes in Norwegian; answer in Norwegian. Code, identifiers and comment
   (Lilita One / Bangers fonts in `game/fonts`, OFL). Godot does not pass themes through CanvasLayer, so assign
   `UiTheme.Shared` to each top-level Control on a CanvasLayer.
 - World: `Playroom` ("Lekerommet": wooden floor shader, rug, toys, spectators, bunting, start gantry with lights,
-  podium), `TrackBuilder` (road mat + toy-block rails), `CarVisual` (car with a face, squash/stretch, impact
+  podium), `TrackBuilder` (road mat + toy-block rails), `TrackProps` (boost pads, narrowing blocks, book ramp, gift
+  boxes, rail crossing + train, beach ball, marbles — animated from `IRaceSession.World`), `CarVisual` (car with a face, squash/stretch, impact
   detection from velocity changes), `Effects` (comic shouts, sparks, confetti, `SkidMarks`, `SpeedLines`),
   `Showcase` (menu/lobby cars on the podium).
-- Audio: `Synth` generates every sound and the music loop in code (no files); `GameAudio` plays them (buses
-  Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
-- Test flags also include `--autodrift` (autopilot drifts in corners), `--laps N` (offline), `--crash-test`
+- Audio: `Synth` generates every sound effect in code; the music is the user's own theme song
+  (`game/assets/music/ka-brudvik-crashcade-theme.mp3`, "CrashCade Theme" by Kjell Arne Brudvik), with the old
+  synth loop as fallback. `GameAudio` plays them (buses Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
+- Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts in corners), `--laps N` (offline), `--crash-test`
   (a bot T-bones you after the start), `--screenshot-interval S`, `--perf` (frame times, printed every 10 s —
   printing to the console every second caused the very stutter it measured), and `--no-fx/--no-skids/
   --no-outline/--no-shadows/--no-audio/--no-vsync` to isolate costs. F3 in game shows FPS and the slowest frame.
@@ -75,6 +80,9 @@ Friends play remotely, and the game must not depend on servers the author runs.
   Remote cars are interpolated ~100 ms behind. Sends are 60 Hz; the render clock is corrected gently
   (see `RaceClient.AdvanceRenderClock`) — aggressive correction caused visible stutter.
 - Bump `Protocol.Version` whenever a message layout changes.
+- Train and ball need no messages: every game computes them from `World.HazardTime` (the host's race clock) and
+  the seed sent in `RaceStart`. Gift boxes and item rolls are local to each game. Dropped marbles are the only
+  synced item (`MessageType.ItemDrop`, player → host → everyone else). Car height (jumps) travels in `CarState`.
 - Car-on-car knocks (`CarCollision`): attacker/victim, where the victim was hit (bump/skid, rear push, side spin,
   PIT on a rear corner, head-on), boost counts as extra mass, protection after a spin, wall graze vs slam.
   Online the **attacker decides**: only the attacker sees the victim as it was before the hit, so its `World`
@@ -89,5 +97,6 @@ Friends play remotely, and the game must not depend on servers the author runs.
 1. Race flow (`Sim/Race.cs`): countdown, laps, finish, grace period, results, rematch, bots — done
 2. Online via LiteNetLib: host / join by IP, lobby with names + ready, rematch, UPnP — done
 3. Steam transport: lobby, friend invite, room code, Windows export — done; first playtest with friends ← **now**
-4. Two original power-ups + juice (sound, particles, shake)
+4. Gameplay depth: catch-up, slipstream, boost pads, narrowing, ramp, train crossing, rolling ball, gift boxes
+   with marbles/spring/turbo — first version done; tune after playtest
 5. Playtest: "is it fun for four people for ten minutes?" Don't expand scope before that is shown.

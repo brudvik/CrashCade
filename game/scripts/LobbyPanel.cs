@@ -45,10 +45,10 @@ public partial class LobbyPanel : CanvasLayer
         _roomRow = room;
         _roomCode = new Label { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, LabelSettings = new LabelSettings { FontSize = 26, FontColor = new Color(1f, 0.8f, 0.3f) } };
         room.AddChild(_roomCode);
-        var copy = new Button { Text = "Kopier", FocusMode = Control.FocusModeEnum.None };
+        var copy = new Button { Text = Loc.T("Kopier"), FocusMode = Control.FocusModeEnum.None };
         copy.Pressed += () => CopyCodeRequested?.Invoke();
         room.AddChild(copy);
-        _invite = new Button { Text = "Inviter venner", FocusMode = Control.FocusModeEnum.None };
+        _invite = new Button { Text = Loc.T("Inviter venner"), FocusMode = Control.FocusModeEnum.None };
         _invite.Pressed += () => InviteRequested?.Invoke();
         room.AddChild(_invite);
         layout.AddChild(room);
@@ -57,7 +57,7 @@ public partial class LobbyPanel : CanvasLayer
         _players.AddThemeFontSizeOverride("normal_font_size", 22);
         layout.AddChild(_players);
 
-        _bots = new CheckBox { Text = "Fyll opp med bots til 4 biler", FocusMode = Control.FocusModeEnum.None };
+        _bots = new CheckBox { Text = Loc.T("Fyll opp med bots til 4 biler"), FocusMode = Control.FocusModeEnum.None };
         _bots.Toggled += pressed => FillBotsToggled?.Invoke(pressed);
         layout.AddChild(_bots);
 
@@ -66,7 +66,7 @@ public partial class LobbyPanel : CanvasLayer
         _ready.Pressed += () => ReadyToggled?.Invoke();
         layout.AddChild(_ready);
 
-        var leave = new Button { Text = "Forlat (Esc)", FocusMode = Control.FocusModeEnum.None };
+        var leave = new Button { Text = Loc.T("Forlat (Esc)"), FocusMode = Control.FocusModeEnum.None };
         leave.Pressed += () => LeaveRequested?.Invoke();
         layout.AddChild(leave);
 
@@ -77,30 +77,30 @@ public partial class LobbyPanel : CanvasLayer
     public void UpdateFrom(RaceClient client, string hostInfo, string? roomCode, bool canInvite)
     {
         _roomRow.Visible = roomCode != null;
-        _roomCode.Text = $"Romkode: {roomCode}";
+        _roomCode.Text = Loc.F("Romkode: {0}", roomCode ?? "");
         _invite.Visible = canInvite;
 
         bool connected = client.Status == ClientStatus.Connected && client.PlayerId != 0;
-        _title.Text = connected ? "Lobby" : "Kobler til …";
+        _title.Text = Loc.T(connected ? "Lobby" : "Kobler til …");
 
         _players.Text = string.Join("\n", client.Players.Select(p =>
         {
             string color = Palette.Car(p.Color).ToHtml(false);
-            string state = p.Ready ? "[color=#7CFC7C]klar[/color]" : "[color=#999999]venter[/color]";
-            string you = p.Id == client.PlayerId ? "  (deg)" : "";
+            string state = p.Ready ? $"[color=#7CFC7C]{Loc.T("klar")}[/color]" : $"[color=#999999]{Loc.T("venter")}[/color]";
+            string you = p.Id == client.PlayerId ? "  " + Loc.T("(deg)") : "";
             string leader = p.Id == client.LeaderId ? "  ★" : "";
             return $"[color=#{color}]●[/color]  {p.Name}{you}{leader}   {state}";
         }));
 
         _ready.Disabled = !connected;
-        _ready.Text = client.LocalReady ? "Ikke klar likevel" : "Klar! (Enter)";
+        _ready.Text = Loc.T(client.LocalReady ? "Ikke klar likevel" : "Klar! (Enter)");
 
         _bots.SetPressedNoSignal(client.FillWithBots);
         _bots.Disabled = !client.IsLeader;
 
-        string waiting = client.RaceInProgress
+        string waiting = Loc.T(client.RaceInProgress
             ? "Et løp pågår. Du blir med i neste."
-            : "Løpet starter når alle er klare.";
+            : "Løpet starter når alle er klare.");
         _info.Text = hostInfo.Length > 0 ? $"{waiting}\n\n{hostInfo}" : waiting;
     }
 }

@@ -51,6 +51,12 @@ public sealed class RaceCar
     /// <summary>Front-to-front crashes this car was in.</summary>
     public int HeadOns { get; set; }
 
+    /// <summary>The use-item button was down last tick (items fire on press, not while held).</summary>
+    internal bool UseItemWasDown;
+
+    /// <summary>Marble patches this car has dropped this race, for unique ids.</summary>
+    internal int DropCount;
+
     /// <summary>Puts the car at a standstill at the given spot and clears all lap and race progress.</summary>
     public void ResetTo(Track track, Vector2 position, float heading)
     {
@@ -66,6 +72,8 @@ public sealed class RaceCar
         LastLapTime = null;
         BestLapTime = null;
         FinishTime = null;
+        UseItemWasDown = false;
+        DropCount = 0;
         SpinsCaused = 0;
         TimesSpun = 0;
         HeadOns = 0;
@@ -96,7 +104,7 @@ public sealed class RaceCar
 /// The whole race simulation, advanced in fixed ticks. Rendering, input and networking live outside;
 /// they only set <see cref="RaceCar.Input"/> and read <see cref="RaceCar.State"/>.
 /// </summary>
-public sealed class World(Track track)
+public sealed class World
 {
     public const int TickRate = 60;
     public const float TickDelta = 1f / TickRate;
@@ -104,8 +112,58 @@ public sealed class World(Track track)
     private readonly List<RaceCar> _cars = [];
     private readonly List<HitRecord> _hits = [];
     private readonly List<HitEffect> _outgoing = [];
+    private readonly List<MarblePatch> _patches = [];
+    private readonly List<MarblePatch> _newDrops = [];
+    private readonly HashSet<(int Patch, int Car)> _inPatch = [];
+    private readonly float[][] _boxReadyAt;
+    private readonly Random _rng;
 
-    public Track Track { get; } = track;
+    public World(Track track, int seed = 0)
+    {
+        Track = track;
+        Hazards = new Hazards(track, seed);
+        _rng = new Random(seed);
+        _boxReadyAt = track.Features.ItemBoxRows.Select(r => new float[r.Laterals.Length]).ToArray();
+    }
+
+    public Track Track { get; }
+
+    /// <summary>The train and ball schedule. Every player's game must use the same seed.</summary>
+    public Hazards Hazards { get; set; }
+
+    /// <summary>
+    /// Race time that drives the train and the ball; negative while they are off (before the start). The
+    /// owner of the world sets it every tick: the race on the host, the host's race clock on a player.
+    /// </summary>
+    public float HazardTime { get; set; } = -1f;
+
+    /// <summary>This world's own clock, for things that only matter locally (box respawns, marble lifetimes).</summary>
+    public float Clock => Tick * TickDelta;
+
+    /// <summary>Marbles lying on the road.</summary>
+    public IReadOnlyList<MarblePatch> Patches => _patches;
+
+    /// <summary>
+    /// Marbles dropped during the last tick by cars this world simulates. On a network they must be sent to
+    /// everyone else, who add them with <see cref="AddPatch"/>.
+    /// </summary>
+    public IReadOnlyList<MarblePatch> NewDrops => _newDrops;
+
+    public TrainState Train => HazardTime >= 0f ? Hazards.Train(HazardTime) : default;
+    public BallState? Ball => HazardTime >= 0f ? Hazards.Ball(HazardTime) : null;
+
+    /// <summary>Whether a gift box is there to be picked up (it is gone for a moment after someone takes it).</summary>
+    public bool BoxReady(int row, int index) => _boxReadyAt[row][index] <= Clock;
+
+    /// <summary>Adds marbles dropped in someone else's game. Ignored if already known.</summary>
+    public void AddPatch(int id, int ownerId, Vector2 position, float radius, float lifetime)
+    {
+        if (_patches.Any(p => p.Id == id)) return;
+        _patches.Add(new MarblePatch(id, ownerId, position, radius, Clock + lifetime, Clock + 1.5f));
+    }
+
+    /// <summary>1 = furthest along the race, by race distance.</summary>
+    public int PlaceOf(RaceCar car) => 1 + _cars.Count(c => c != car && c.Laps.RaceDistance > car.Laps.RaceDistance);
 
     /// <summary>Knocks during the last tick between two cars this world simulates.</summary>
     public IReadOnlyList<HitRecord> Hits => _hits;
@@ -168,6 +226,10 @@ public sealed class World(Track track)
             (Vector2 position, float heading) = Track.GridSlot(car.Id);
             car.ResetTo(Track, position, heading);
         }
+
+        _patches.Clear();
+        _inPatch.Clear();
+        foreach (float[] row in _boxReadyAt) Array.Clear(row);
     }
 
     public void ResetCar(RaceCar car)
@@ -180,6 +242,11 @@ public sealed class World(Track track)
     {
         _hits.Clear();
         _outgoing.Clear();
+        _newDrops.Clear();
+        float leader = _cars.Count > 0 ? _cars.Max(c => c.Laps.RaceDistance) : 0f;
+        TrainState train = Train;
+        BallState? ball = Ball;
+
         foreach (RaceCar car in _cars)
         {
             car.PreviousState = car.State;
@@ -188,16 +255,30 @@ public sealed class World(Track track)
 
             if (car.Simulated)
             {
-                CarPhysics.Step(ref car.State, car.Input, car.Params, TickDelta);
-                TrackCollision.Resolve(ref car.State, car.Params, Track, ref car.TrackHint);
+                CarParams p = car.Params;
+                float gap = leader - car.Laps.RaceDistance;
+                car.State.CatchUp = p.CatchUpFullGap > 0f ? Math.Clamp(gap / p.CatchUpFullGap, 0f, 1f) * p.CatchUpMaxBonus : 0f;
+
+                CarPhysics.Step(ref car.State, car.Input, p, TickDelta, 1f + car.State.CatchUp);
+                TrackCollision.Resolve(ref car.State, p, Track, ref car.TrackHint);
+                TrackHazards.BoostPads(ref car.State, p, Track);
+                TrackHazards.Ramps(ref car.State, car.PreviousState.TrackDistance, p, Track);
+                if (train.Phase == TrainPhase.Closed) TrackHazards.ClosedCrossing(ref car.State, p, Track);
+                if (ball is { } b) TrackHazards.HitByBall(ref car.State, p, b);
+                UseItem(car);
+                Slipstream(car);
             }
             else
             {
                 TrackQuery q = Track.Query(car.State.Position, car.TrackHint);
                 car.TrackHint = q.Segment;
                 car.State.TrackDistance = q.Distance;
+                car.State.Lateral = q.Lateral;
             }
         }
+
+        ItemBoxes();
+        MarblePatches();
 
         for (int i = 0; i < _cars.Count; i++)
         {
@@ -206,6 +287,9 @@ public sealed class World(Track track)
                 RaceCar a = _cars[i];
                 RaceCar b = _cars[j];
                 if (!a.Simulated && !b.Simulated) continue;
+
+                // One flying over the other.
+                if (MathF.Abs(a.State.Height - b.State.Height) > 1f) continue;
 
                 if (a.Simulated && b.Simulated)
                 {
@@ -225,7 +309,137 @@ public sealed class World(Track track)
             car.UpdateLaps(TickDelta);
         }
 
-
         Tick++;
+    }
+
+    private void UseItem(RaceCar car)
+    {
+        ref CarState s = ref car.State;
+        bool pressed = car.Input.UseItem && !car.UseItemWasDown;
+        car.UseItemWasDown = car.Input.UseItem;
+        if (s.Item == ItemKind.None) return;
+
+        s.ItemHeldTime += TickDelta;
+        if (!pressed) return;
+
+        CarParams p = car.Params;
+        switch (s.Item)
+        {
+            case ItemKind.Marbles:
+                int id = (car.Id << 16) | (++car.DropCount & 0xFFFF);
+                Vector2 behind = s.Position - s.Forward * (p.Radius + p.MarbleRadius * 0.7f);
+                var patch = new MarblePatch(id, car.Id, behind, p.MarbleRadius, Clock + p.MarbleLifetime, Clock + 1.5f);
+                _patches.Add(patch);
+                _newDrops.Add(patch);
+                break;
+            case ItemKind.Spring:
+                if (s.Airborne) return;
+                s.VerticalSpeed = p.SpringJumpSpeed;
+                s.Height = 0.01f;
+                s.Events |= CarEvents.Jumped;
+                break;
+            case ItemKind.Turbo:
+                s.BoostTime = MathF.Max(s.BoostTime, p.TurboTime);
+                s.LastBoostTier = 2;
+                s.Events |= CarEvents.BoostStarted;
+                break;
+        }
+
+        s.Events |= CarEvents.ItemUsed;
+        s.Item = ItemKind.None;
+        s.ItemHeldTime = 0f;
+    }
+
+    /// <summary>Tucked in close behind another car, a boost charges up.</summary>
+    private void Slipstream(RaceCar car)
+    {
+        ref CarState s = ref car.State;
+        CarParams p = car.Params;
+        bool inSlip = false;
+        if (!s.Airborne && s.ForwardSpeed > 14f)
+        {
+            Vector2 forward = s.Forward;
+            Vector2 right = s.Right;
+            foreach (RaceCar other in _cars)
+            {
+                if (other == car || other.State.Airborne) continue;
+                Vector2 d = other.State.Position - s.Position;
+                float along = Vector2.Dot(d, forward);
+                if (along < 2.5f || along > p.SlipstreamRange) continue;
+                if (MathF.Abs(Vector2.Dot(d, right)) > 2.2f) continue;
+                if (Vector2.Dot(other.State.Forward, forward) < 0.7f) continue;
+                inSlip = true;
+                break;
+            }
+        }
+
+        s.SlipCharge = inSlip ? s.SlipCharge + TickDelta : MathF.Max(0f, s.SlipCharge - 2f * TickDelta);
+        if (s.SlipCharge >= p.SlipstreamTime)
+        {
+            s.SlipCharge = 0f;
+            s.BoostTime = MathF.Max(s.BoostTime, p.SlipstreamBoost);
+            s.LastBoostTier = 1;
+            s.Events |= CarEvents.BoostStarted | CarEvents.SlipstreamBoost;
+        }
+    }
+
+    /// <summary>
+    /// Gift boxes: any car driving through one takes it (so everyone sees it vanish), but only cars simulated
+    /// here get an item from it; other players get theirs in their own game.
+    /// </summary>
+    private void ItemBoxes()
+    {
+        List<ItemBoxRow> rows = Track.Features.ItemBoxRows;
+        for (int r = 0; r < rows.Count; r++)
+        {
+            for (int i = 0; i < rows[r].Laterals.Length; i++)
+            {
+                if (_boxReadyAt[r][i] > Clock) continue;
+                Vector2 box = TrackFeatures.BoxPosition(Track, rows[r], i);
+                foreach (RaceCar car in _cars)
+                {
+                    if (car.State.Height > 1.5f) continue;
+                    float reach = car.Params.Radius + TrackFeatures.ItemBoxRadius;
+                    if (Vector2.DistanceSquared(car.State.Position, box) > reach * reach) continue;
+
+                    _boxReadyAt[r][i] = Clock + car.Params.ItemBoxRespawn;
+                    car.State.Events |= CarEvents.ItemPickup;
+                    car.State.LastBox = r * 16 + i;
+                    if (car.Simulated && car.State.Item == ItemKind.None)
+                    {
+                        car.State.Item = ItemRoll.Pick(PlaceOf(car), _cars.Count, _rng.NextSingle());
+                        car.State.ItemHeldTime = 0f;
+                    }
+
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>Driving into marbles spins a car (once per patch, and not the one who just dropped them).</summary>
+    private void MarblePatches()
+    {
+        _patches.RemoveAll(p => p.ExpiresAt <= Clock);
+        _inPatch.RemoveWhere(k => !_patches.Any(p => p.Id == k.Patch));
+
+        foreach (MarblePatch patch in _patches)
+        {
+            foreach (RaceCar car in _cars)
+            {
+                var key = (patch.Id, car.Id);
+                float reach = patch.Radius + car.Params.Radius * 0.4f;
+                bool inside = car.State.Height < 0.4f && Vector2.DistanceSquared(car.State.Position, patch.Position) < reach * reach;
+                if (!inside)
+                {
+                    _inPatch.Remove(key);
+                    continue;
+                }
+
+                if (!_inPatch.Add(key) || !car.Simulated) continue;
+                if (car.Id == patch.OwnerId && Clock < patch.SafeForOwnerUntil) continue;
+                TrackHazards.SlipOnMarbles(ref car.State, car.Params);
+            }
+        }
     }
 }

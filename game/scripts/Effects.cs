@@ -6,19 +6,27 @@ namespace CrashCade.Game;
 /// <summary>One-off effects in the world: comic-book shouts, spark bursts and confetti.</summary>
 public partial class Effects : Node3D
 {
-    private static readonly string[] SmallHits = ["BONK!", "DUNK!", "PLOPP!", "BOING!", "KLONK!"];
-    private static readonly string[] BigHits = ["KRASJ!", "PANG!", "KABOOM!", "SMELL!", "BRAK!"];
-
-    private static string[] WordsFor(HitKind kind, float strength) => kind switch
-    {
-        HitKind.Bump => ["DULT!", "PUFF!", "DUNK!"],
-        HitKind.RearPush => ["DYTT!", "PUFF!"],
-        HitKind.Spin => ["SNURR!", "WHIIII!", "RUNDT!"],
-        HitKind.Pit => ["PIT!", "SNURR!"],
-        HitKind.HeadOn => ["KABOOM!", "KRASJ!", "BRAK!"],
-        HitKind.WallSlam => ["BANG!", "AU!", "KLONK!"],
-        _ => strength > 9f ? BigHits : SmallHits,
-    };
+    private static string[] WordsFor(HitKind kind, float strength) => Loc.English
+        ? kind switch
+        {
+            HitKind.Bump => ["BUMP!", "POOF!", "THUD!"],
+            HitKind.RearPush => ["SHOVE!", "POOF!"],
+            HitKind.Spin => ["SPIN!", "WHEEEE!", "ROUND!"],
+            HitKind.Pit => ["PIT!", "SPIN!"],
+            HitKind.HeadOn => ["KABOOM!", "CRASH!", "SMASH!"],
+            HitKind.WallSlam => ["BANG!", "OUCH!", "CLONK!"],
+            _ => strength > 9f ? ["CRASH!", "BANG!", "KABOOM!", "WHAM!", "SMASH!"] : ["BONK!", "THUD!", "PLOP!", "BOING!", "CLONK!"],
+        }
+        : kind switch
+        {
+            HitKind.Bump => ["DULT!", "PUFF!", "DUNK!"],
+            HitKind.RearPush => ["DYTT!", "PUFF!"],
+            HitKind.Spin => ["SNURR!", "WHIIII!", "RUNDT!"],
+            HitKind.Pit => ["PIT!", "SNURR!"],
+            HitKind.HeadOn => ["KABOOM!", "KRASJ!", "BRAK!"],
+            HitKind.WallSlam => ["BANG!", "AU!", "KLONK!"],
+            _ => strength > 9f ? ["KRASJ!", "PANG!", "KABOOM!", "SMELL!", "BRAK!"] : ["BONK!", "DUNK!", "PLOPP!", "BOING!", "KLONK!"],
+        };
     private static readonly Color[] ShoutColors =
     [
         new(1f, 0.85f, 0.2f),
@@ -39,16 +47,24 @@ public partial class Effects : Node3D
         string[] words = WordsFor(kind, strength);
         if (kind is HitKind.Spin or HitKind.Pit or HitKind.HeadOn) strength = Mathf.Max(strength, 12f);
         float size = Mathf.Lerp(0.9f, 1.6f, Mathf.Clamp((strength - 3f) / 12f, 0f, 1f));
+        Word(position, words[_rng.Next(words.Length)], ShoutColors[_rng.Next(ShoutColors.Length)], size);
+        Sparks(position - new Vector3(0, 0.8f, 0), strength);
+    }
+
+    /// <summary>A comic word that pops up and floats away, without sparks.</summary>
+    public void Word(Vector3 position, string text, Color color, float size = 1.1f)
+    {
+        if (Disabled) return;
         var label = new Label3D
         {
-            Text = words[_rng.Next(words.Length)],
+            Text = text,
             Font = UiTheme.Comic,
             FontSize = 128,
             OutlineSize = 28,
             PixelSize = 0.02f,
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
-            Modulate = ShoutColors[_rng.Next(ShoutColors.Length)],
+            Modulate = color,
             OutlineModulate = UiTheme.Ink,
             Position = position + new Vector3(_rng.NextSingle() - 0.5f, 0.5f, _rng.NextSingle() - 0.5f),
             Scale = Vector3.One * 0.2f,
@@ -63,8 +79,6 @@ public partial class Effects : Node3D
         tween.TweenProperty(label, "modulate:a", 0f, 0.25f);
         tween.Parallel().TweenProperty(label, "outline_modulate:a", 0f, 0.25f);
         tween.TweenCallback(Callable.From(label.QueueFree));
-
-        Sparks(position - new Vector3(0, 0.8f, 0), strength);
     }
 
     public void Sparks(Vector3 position, float strength)

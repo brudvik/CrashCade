@@ -66,6 +66,51 @@ public class NetTests
     }
 
     [Fact]
+    public void Everyone_gets_the_same_hazard_seed_and_sees_marbles_others_drop()
+    {
+        using var s = new Setup(players: 2);
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+        s.AllReady();
+        s.TickUntil(() => s.Clients.All(c => c.LocalCar != null && c.View!.Phase == RacePhase.Racing));
+
+        int seed = s.Server.Race!.World.Hazards.Seed;
+        Assert.All(s.Clients, c => Assert.Equal(seed, c.World!.Hazards.Seed));
+
+        RaceClient dropper = s.Clients[0];
+        dropper.LocalCar!.State.Item = ItemKind.Marbles;
+        int ticks = 0;
+        s.TickUntil(() => s.Clients[1].World!.Patches.Count > 0 && s.Server.Race!.World.Patches.Count > 0, maxSeconds: 5f, drive: c =>
+        {
+            CarInput input = AutoPilot.Drive(c.LocalCar!.State, c.Track!, c.LocalCar.TrackHint);
+            return c == dropper ? input with { UseItem = ticks++ == 2 } : input;
+        });
+
+        MarblePatch onOther = s.Clients[1].World!.Patches[0];
+        Assert.Equal(dropper.LocalCar.Id, onOther.OwnerId);
+        Assert.Equal(ItemKind.None, dropper.LocalCar.State.Item);
+    }
+
+    [Fact]
+    public void Bots_the_host_renamed_keep_that_name_and_the_others_get_each_players_own_default()
+    {
+        var transport = new LoopbackServerTransport();
+        using var server = new RaceServer(transport, new ServerOptions { FillWithBots = true, BotNames = i => i == 0 ? "Hostens Bot" : null });
+        using var english = new RaceClient(transport.CreateClient(), "A") { BotNames = i => $"English{i}" };
+        using var plain = new RaceClient(transport.CreateClient(), "B");
+
+        for (int i = 0; i < 600 && (english.LocalCar == null || plain.LocalCar == null); i++)
+        {
+            server.Tick();
+            english.Tick(default, false);
+            plain.Tick(default, false);
+            if (english.Players.Count == 2 && !english.LocalReady) { english.SetReady(true); plain.SetReady(true); }
+        }
+
+        Assert.Equal(["Hostens Bot", "English1"], english.Cars.Where(c => c.IsBot).Select(c => c.Name));
+        Assert.Equal(["Hostens Bot", BotRoster.DefaultNames[1]], plain.Cars.Where(c => c.IsBot).Select(c => c.Name));
+    }
+
+    [Fact]
     public void Race_starts_only_when_everyone_is_ready()
     {
         using var s = new Setup(players: 2);

@@ -18,6 +18,18 @@ public enum CarEvents
     Rammed = 1 << 6,
     HeadOnCrash = 1 << 7,
     WallSlam = 1 << 8,
+    Jumped = 1 << 9,
+    Landed = 1 << 10,
+    PadBoost = 1 << 11,
+    SlipstreamBoost = 1 << 12,
+    ItemPickup = 1 << 13,
+    ItemUsed = 1 << 14,
+
+    /// <summary>Hit by the ball or shoved by the closed train crossing.</summary>
+    HazardHit = 1 << 15,
+
+    /// <summary>Drove into marbles.</summary>
+    MarbleHit = 1 << 16,
 }
 
 /// <summary>What kind of knock a car took, from its own point of view.</summary>
@@ -128,6 +140,30 @@ public struct CarState
     /// <summary>The most recent knock this car took.</summary>
     public HitKind LastHit;
 
+    /// <summary>Height above the road (m) and vertical speed, for jumps off ramps and springs.</summary>
+    public float Height;
+    public float VerticalSpeed;
+    public readonly bool Airborne => Height > 0f || VerticalSpeed > 0f;
+
+    /// <summary>Signed distance from the centreline (positive = right), updated with <see cref="TrackDistance"/>.</summary>
+    public float Lateral;
+
+    /// <summary>The item the car carries, and how long it has carried it.</summary>
+    public ItemKind Item;
+    public float ItemHeldTime;
+
+    /// <summary>Time spent in another car's slipstream; a boost is paid out when it fills up.</summary>
+    public float SlipCharge;
+
+    /// <summary>Catch-up bonus right now: 0.1 = 10 % more top speed and acceleration.</summary>
+    public float CatchUp;
+
+    /// <summary>On a boost pad last tick (a pad only kicks once per pass).</summary>
+    public bool OnPad;
+
+    /// <summary>The item box row and box last driven through (for effects).</summary>
+    public int LastBox;
+
     /// <summary>Things that happened during the last tick (for effects and sound). Cleared every tick.</summary>
     public CarEvents Events;
     public float ImpactSpeed;
@@ -148,6 +184,7 @@ public struct CarState
         result.Velocity = Vector2.Lerp(a.Velocity, b.Velocity, t);
         result.Heading = a.Heading + CarPhysics.WrapAngle(b.Heading - a.Heading) * t;
         result.YawRate = a.YawRate + (b.YawRate - a.YawRate) * t;
+        result.Height = a.Height + (b.Height - a.Height) * t;
         return result;
     }
 }

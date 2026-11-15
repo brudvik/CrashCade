@@ -14,6 +14,12 @@ public sealed class ServerOptions
     public CarParams CarParams = new();
 
     public Func<Track> TrackFactory = TrackLayouts.Toybox;
+
+    /// <summary>
+    /// Bot names the host chose, by bot index. Only these are sent; a bot without one is sent nameless and
+    /// every player shows it under the default name in their own language.
+    /// </summary>
+    public Func<int, string?>? BotNames;
 }
 
 /// <summary>
@@ -24,17 +30,6 @@ public sealed class ServerOptions
 /// </summary>
 public sealed class RaceServer : IDisposable
 {
-    private static readonly (string Name, BotProfile Profile)[] Bots =
-    [
-        ("Turbo-Tove", new BotProfile(-3f, 1.00f, 10f, 2.0f)),
-        ("Dekk-Didrik", new BotProfile(3f, 0.96f, 12f, 1.5f)),
-        ("Krasj-Kari", new BotProfile(0f, 0.92f, 9f, 3.0f)),
-        ("Sladde-Sander", new BotProfile(-2f, 0.94f, 11f, 2.5f)),
-        ("Bremse-Berit", new BotProfile(2f, 0.90f, 10f, 1.0f)),
-        ("Gass-Geir", new BotProfile(-4f, 0.98f, 12f, 2.0f)),
-        ("Rally-Rita", new BotProfile(4f, 0.93f, 9f, 3.0f)),
-    ];
-
     private readonly IServerTransport _transport;
     private readonly ServerOptions _options;
     private readonly ByteWriter _writer = new();
@@ -72,11 +67,12 @@ public sealed class RaceServer : IDisposable
         {
             foreach (RaceCar car in race.Cars)
             {
-                if (car.IsBot && car.Simulated) car.Input = AutoPilot.Drive(car.State, race.World.Track, car.TrackHint, car.Bot);
+                if (car.IsBot && car.Simulated) car.Input = AutoPilot.Drive(car, race.World);
             }
 
             race.Step();
             foreach (HitEffect hit in race.World.OutgoingHits) DeliverHit(hit);
+            foreach (MarblePatch drop in race.World.NewDrops) BroadcastDrop(drop, race.Cars[drop.OwnerId].Params.MarbleLifetime, except: null);
             if (_tick % Protocol.SendInterval == 0) BroadcastSnapshot(race);
         }
 
@@ -153,6 +149,9 @@ public sealed class RaceServer : IDisposable
                 case MessageType.HitOn:
                     OnHitFromPlayer(player, r);
                     break;
+                case MessageType.ItemDrop:
+                    OnDropFromPlayer(player, r);
+                    break;
             }
         }
         catch (InvalidDataException)
@@ -209,6 +208,29 @@ public sealed class RaceServer : IDisposable
         DeliverHit(hit);
     }
 
+    /// <summary>A player dropped marbles: put them in the host's world (for the bots) and tell everyone else.</summary>
+    private void OnDropFromPlayer(Player player, ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        (int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime) = r.ReadMarblePatch();
+        if (raceId != _raceId || _race == null || !_carByPlayer.TryGetValue(player.Id, out RaceCar? car) || owner != car.Id) return;
+        if (id >> 16 != car.Id) return;
+
+        _race.World.AddPatch(id, owner, position, radius, lifetime);
+        BroadcastDrop(new MarblePatch(id, owner, position, radius, 0f, 0f), lifetime, except: player);
+    }
+
+    private void BroadcastDrop(MarblePatch drop, float lifetime, Player? except)
+    {
+        ByteWriter w = _writer.Begin(MessageType.ItemDrop);
+        w.WriteInt(_raceId);
+        w.WriteMarblePatch(drop, lifetime);
+        foreach (Player player in _players.Values)
+        {
+            if (player.Welcomed && player != except) _transport.Send(player.Connection, w.Buffer, w.Length, Delivery.Reliable);
+        }
+    }
+
     /// <summary>Counts a knock and makes sure the victim's car feels it, wherever that car is simulated.</summary>
     private void DeliverHit(HitEffect hit)
     {
@@ -245,10 +267,12 @@ public sealed class RaceServer : IDisposable
     private void StartRace(List<Player> players)
     {
         _raceId++;
-        var race = new Race(_options.TrackFactory(), new RaceSettings { Laps = _options.Laps });
+        int seed = Random.Shared.Next();
+        var race = new Race(_options.TrackFactory(), new RaceSettings { Laps = _options.Laps }, seed);
         CarParams parameters = _options.CarParams.Clone();
         var colors = new List<byte>();
         var owners = new List<byte>();
+        var sentNames = new List<string>();
 
         _carByPlayer.Clear();
         _lastCarUpdate.Clear();
@@ -260,6 +284,7 @@ public sealed class RaceServer : IDisposable
             _carByPlayer[player.Id] = car;
             colors.Add(player.Color);
             owners.Add(player.Id);
+            sentNames.Add(player.Name);
             player.Ready = false;
         }
 
@@ -268,8 +293,10 @@ public sealed class RaceServer : IDisposable
             var freeColors = new Queue<byte>(Enumerable.Range(0, Protocol.MaxPlayers).Select(i => (byte)i).Except(colors));
             for (int i = 0; race.Cars.Count < Math.Min(_options.BotFillTarget, Protocol.MaxPlayers); i++)
             {
-                (string name, BotProfile profile) = Bots[i % Bots.Length];
-                race.AddCar(name, parameters, isBot: true, profile);
+                int bot = i % BotRoster.Count;
+                string? chosen = _options.BotNames?.Invoke(bot);
+                race.AddCar(BotRoster.NameOf(bot, _options.BotNames), parameters, isBot: true, BotRoster.Profiles[bot]);
+                sentNames.Add(string.IsNullOrWhiteSpace(chosen) ? "" : chosen.Trim()[..Math.Min(chosen.Trim().Length, Protocol.MaxNameLength)]);
                 colors.Add(freeColors.Count > 0 ? freeColors.Dequeue() : (byte)0);
                 owners.Add(0);
             }
@@ -280,13 +307,14 @@ public sealed class RaceServer : IDisposable
 
         ByteWriter w = _writer.Begin(MessageType.RaceStart);
         w.WriteInt(_raceId);
+        w.WriteInt(seed);
         w.WriteByte((byte)race.Settings.Laps);
         w.WriteFloat(race.Settings.CountdownSeconds);
         w.WriteCarParams(parameters);
         w.WriteByte((byte)race.Cars.Count);
         foreach (RaceCar car in race.Cars)
         {
-            w.WriteString(car.Name);
+            w.WriteString(sentNames[car.Id]);
             w.WriteByte(_carColors[car.Id]);
             w.WriteByte(owners[car.Id]);
         }

@@ -14,6 +14,9 @@ public interface IRaceSession : IDisposable
     IReadOnlyList<RaceCar> Cars { get; }
     RaceCar? LocalCar { get; }
 
+    /// <summary>The local simulation: track features, train, ball, gift boxes and marbles. Null before a race exists.</summary>
+    World? World { get; }
+
     /// <summary>Changes whenever a new set of cars is created, so the screen knows to rebuild its car models.</summary>
     int RaceGeneration { get; }
 
@@ -29,38 +32,30 @@ public interface IRaceSession : IDisposable
 
     /// <summary>Asks for a rematch once the race is over.</summary>
     void RequestRematch();
-
-    /// <summary>Text for the results screen footer.</summary>
-    string RematchHint { get; }
 }
 
 /// <summary>A local race against bots. No network involved.</summary>
 public sealed class OfflineSession : IRaceSession
 {
-    private static readonly (string Name, BotProfile Profile)[] Bots =
-    [
-        ("Turbo-Tove", new BotProfile(-3f, 1.00f, 10f, 2.0f)),
-        ("Dekk-Didrik", new BotProfile(3f, 0.96f, 12f, 1.5f)),
-        ("Krasj-Kari", new BotProfile(0f, 0.92f, 9f, 3.0f)),
-    ];
-
     private readonly Race _race;
 
-    public OfflineSession(string playerName, CarParams parameters, int laps = 3)
+    /// <param name="seed">Train and ball schedule; random if null.</param>
+    /// <param name="botNames">Name for each bot by index (null or empty: the fallback name).</param>
+    public OfflineSession(string playerName, CarParams parameters, int laps = 3, int? seed = null, Func<int, string?>? botNames = null)
     {
-        _race = new Race(TrackLayouts.Toybox(), new RaceSettings { Laps = laps });
+        _race = new Race(TrackLayouts.Toybox(), new RaceSettings { Laps = laps }, seed ?? Random.Shared.Next());
         LocalParams = parameters;
         LocalCar = _race.AddCar(playerName, parameters);
-        foreach ((string name, BotProfile profile) in Bots) _race.AddCar(name, parameters, isBot: true, profile);
+        for (int i = 0; i < 3; i++) _race.AddCar(BotRoster.NameOf(i, botNames), parameters, isBot: true, BotRoster.Profiles[i]);
     }
 
     public Track Track => _race.World.Track;
+    public World World => _race.World;
     public IRaceView View => _race;
     public IReadOnlyList<RaceCar> Cars => _race.Cars;
     public RaceCar LocalCar { get; }
     public CarParams LocalParams { get; }
     public int RaceGeneration => 1;
-    public string RematchHint => "Enter / Start: omkamp";
 
     public int ColorIndexOf(RaceCar car) => car.Id;
 
@@ -73,7 +68,7 @@ public sealed class OfflineSession : IRaceSession
         foreach (RaceCar car in _race.Cars)
         {
             car.Input = car.IsBot
-                ? AutoPilot.Drive(car.State, _race.World.Track, car.TrackHint, car.Bot)
+                ? AutoPilot.Drive(car, _race.World)
                 : localInput;
         }
 

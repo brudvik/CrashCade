@@ -38,6 +38,9 @@ public sealed class Track
 
     public float HalfWidth { get; }
     public float Length { get; }
+
+    /// <summary>Boost pads, narrowings, ramps, item boxes and so on placed on this track.</summary>
+    public TrackFeatures Features { get; set; } = TrackFeatures.None;
     public ReadOnlySpan<Vector2> Points => _points;
 
     /// <summary>Builds a smooth closed track through the control points (Catmull-Rom), sampled about every <paramref name="spacing"/> metres.</summary>

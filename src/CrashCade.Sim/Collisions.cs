@@ -5,25 +5,39 @@ namespace CrashCade.Sim;
 public static class TrackCollision
 {
     /// <summary>
-    /// Updates the car's track distance and keeps it between the walls. Grazing a wall costs little;
-    /// driving straight into one stops the car and leaves it seeing stars.
+    /// Updates the car's track distance and keeps it between the walls (and the blocks of any narrowing).
+    /// Grazing a wall costs little; driving straight into one stops the car and leaves it seeing stars.
     /// </summary>
     public static void Resolve(ref CarState s, CarParams p, Track track, ref int trackHint)
     {
         TrackQuery q = track.Query(s.Position, trackHint);
         trackHint = q.Segment;
         s.TrackDistance = q.Distance;
+        s.Lateral = q.Lateral;
 
-        float limit = track.HalfWidth - p.Radius;
-        float dist = MathF.Abs(q.Lateral);
-        if (dist <= limit) return;
+        (float min, float max, float minSlope, float maxSlope) = track.Features.WallsAt(track, q.Distance);
+        Vector2 right = new(-q.Tangent.Y, q.Tangent.X);
+        Vector2 outward;
+        if (q.Lateral > max - p.Radius)
+        {
+            s.Position -= right * (q.Lateral - (max - p.Radius));
+            // A sloping block face leans back towards oncoming cars.
+            outward = Vector2.Normalize(right - q.Tangent * maxSlope);
+        }
+        else if (q.Lateral < min + p.Radius)
+        {
+            s.Position += right * (min + p.Radius - q.Lateral);
+            outward = Vector2.Normalize(-right + q.Tangent * minSlope);
+        }
+        else
+        {
+            return;
+        }
 
-        s.Position -= q.Outward * (dist - limit);
-
-        float intoWall = Vector2.Dot(s.Velocity, q.Outward);
+        float intoWall = Vector2.Dot(s.Velocity, outward);
         if (intoWall <= 0f) return;
 
-        Vector2 along = s.Velocity - q.Outward * intoWall;
+        Vector2 along = s.Velocity - outward * intoWall;
         float speed = s.Velocity.Length();
         s.Events |= CarEvents.WallHit;
         s.ImpactSpeed = MathF.Max(s.ImpactSpeed, intoWall);
@@ -31,7 +45,7 @@ public static class TrackCollision
         bool slam = intoWall >= p.WallSlamSpeed && intoWall / MathF.Max(speed, 0.01f) > 0.6f;
         if (slam)
         {
-            s.Velocity = along * p.WallSlamKeep - q.Outward * (intoWall * p.WallBounce * 0.5f);
+            s.Velocity = along * p.WallSlamKeep - outward * (intoWall * p.WallBounce * 0.5f);
             s.DizzyTime = MathF.Max(s.DizzyTime, p.DizzyTime);
             s.SkidTime = MathF.Max(s.SkidTime, 0.3f);
             s.LastHit = HitKind.WallSlam;
@@ -41,7 +55,7 @@ public static class TrackCollision
 
         // Head-on-ish hits lose more speed than grazing ones.
         float friction = p.WallFriction * MathF.Min(1f, intoWall / 10f);
-        s.Velocity = along * (1f - friction) - q.Outward * (intoWall * p.WallBounce);
+        s.Velocity = along * (1f - friction) - outward * (intoWall * p.WallBounce);
     }
 }
 

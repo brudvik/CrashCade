@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 3;
+    public const ushort Version = 5;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;
@@ -29,6 +29,9 @@ public enum MessageType : byte
     SetFillBots = 3,
     CarUpdate = 4,
     HitOn = 5,
+
+    // Both ways: marbles dropped (player → host → everyone else).
+    ItemDrop = 6,
 
     // Host → player
     Welcome = 10,
@@ -195,6 +198,7 @@ public static class Codec
         w.WriteFloat(steer);
         w.WriteFloat(s.DizzyTime);
         w.WriteByte((byte)s.LastHit);
+        w.WriteFloat(s.Height);
     }
 
     public static CarState ReadCarState(this ByteReader r, out float steer)
@@ -214,6 +218,7 @@ public static class Codec
         steer = r.ReadFloat();
         s.DizzyTime = r.ReadFloat();
         s.LastHit = (HitKind)r.ReadByte();
+        s.Height = Math.Clamp(r.ReadFloat(), 0f, 20f);
 
         // Timers for other players' cars are only needed for show, so a flag is enough.
         s.SkidTime = (flags & 4) != 0 ? 0.1f : 0f;
@@ -247,6 +252,26 @@ public static class Codec
         float dizzy = Math.Clamp(r.ReadFloat(), 0f, 3f);
         if (dv.Length() > 60f || float.IsNaN(dv.X) || float.IsNaN(dv.Y)) dv = Vector2.Zero;
         return new HitEffect(attacker, victim, kind, dv, skid, spinTime, spinRate, dizzy);
+    }
+
+    public static void WriteMarblePatch(this ByteWriter w, in MarblePatch patch, float lifetime)
+    {
+        w.WriteInt(patch.Id);
+        w.WriteByte((byte)patch.OwnerId);
+        w.WriteVector2(patch.Position);
+        w.WriteFloat(patch.Radius);
+        w.WriteFloat(lifetime);
+    }
+
+    public static (int Id, int Owner, System.Numerics.Vector2 Position, float Radius, float Lifetime) ReadMarblePatch(this ByteReader r)
+    {
+        int id = r.ReadInt();
+        int owner = r.ReadByte();
+        System.Numerics.Vector2 position = r.ReadVector2();
+        float radius = Math.Clamp(r.ReadFloat(), 0.2f, 6f);
+        float lifetime = Math.Clamp(r.ReadFloat(), 0f, 30f);
+        if (float.IsNaN(position.X) || float.IsNaN(position.Y)) throw new InvalidDataException("Bad drop position.");
+        return (id, owner, position, radius, lifetime);
     }
 
     /// <summary>The host's car tuning, so everyone in the race drives the same car.</summary>

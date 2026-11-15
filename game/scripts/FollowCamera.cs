@@ -31,7 +31,13 @@ public partial class FollowCamera : Camera3D
         Apply(Vector3.Zero);
     }
 
-    public void AddShake(float amount) => _shake = Mathf.Min(1.2f, _shake + amount);
+    /// <summary>Off in the settings for those who get dizzy.</summary>
+    public static bool ShakeEnabled { get; set; } = true;
+
+    public void AddShake(float amount)
+    {
+        if (ShakeEnabled) _shake = Mathf.Min(1.2f, _shake + amount);
+    }
 
     /// <summary>A quick widening of the view, e.g. when a boost kicks in.</summary>
     public void Punch(float degrees) => _fovKick = Mathf.Max(_fovKick, degrees);

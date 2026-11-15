@@ -43,6 +43,9 @@ public partial class Playroom : Node3D
     private Material _lightGreen = null!;
     private readonly Random _rng = new(7);
 
+    /// <summary>Boost pads, blocks, ramp, gift boxes, train crossing, ball and marbles.</summary>
+    public TrackProps Props { get; private set; } = null!;
+
     public void Build(Track track)
     {
         _lightOff = Toon.Material(new Color(0.15f, 0.12f, 0.18f), 0.4f);
@@ -52,6 +55,9 @@ public partial class Playroom : Node3D
         AddChild(Floor());
         AddChild(Rug());
         AddChild(TrackBuilder.Build(track));
+        Props = new TrackProps { Name = "Props" };
+        AddChild(Props);
+        Props.Build(track);
         AddChild(StartGantry(track));
         AddChild(Bunting(track));
         AddChild(Podium());
@@ -265,6 +271,7 @@ public partial class Playroom : Node3D
         {
             for (int row = 0; row < 2; row++)
             {
+                if (NearRails(track, d + row * 1.2f)) continue;
                 (SVector2 p, SVector2 t) = track.SampleAt(d + row * 1.2f);
                 var n = new SVector2(-t.Y, t.X);
                 AddSpectator(root, (p + n * (outside - row * 1.8f)).ToGodot());
@@ -338,9 +345,19 @@ public partial class Playroom : Node3D
         }
     }
 
+    /// <summary>Close to the train crossing's rails (which run far out on both sides of the road).</summary>
+    private static bool NearRails(Track track, float distance) =>
+        track.Features.Crossing is { } crossing && MathF.Abs(TrackFeatures.Delta(track, crossing.Distance, distance)) < 6f;
+
     private static bool IsFree(Track track, SVector2 pos, float radius)
     {
         if (MathF.Abs(track.Query(pos).Lateral) < track.HalfWidth + TrackBuilder.RailThickness + radius + 2.5f) return false;
+        if (track.Features.Crossing is { } crossing)
+        {
+            (SVector2 c, SVector2 t) = track.SampleAt(crossing.Distance);
+            if (MathF.Abs(SVector2.Dot(pos - c, t)) < radius + 4f) return false;
+        }
+
         if (new Vector2(pos.X - PodiumCenter.X, pos.Y - PodiumCenter.Z).Length() < 18f + radius) return false;
 
         // Keep the spectator stands along the start straight clear.
@@ -525,7 +542,7 @@ public partial class Playroom : Node3D
 
     private const string FloorShader = """
         shader_type spatial;
-        render_mode diffuse_toon, specular_toon;
+        """ + Toon.LightCode + """
 
         uniform vec3 wood_a : source_color = vec3(0.80, 0.58, 0.36);
         uniform vec3 wood_b : source_color = vec3(0.70, 0.48, 0.28);
@@ -556,6 +573,7 @@ public partial class Playroom : Node3D
             c = mix(c, c * 0.55, clamp(seam, 0.0, 1.0));
             ALBEDO = c;
             ROUGHNESS = 0.8;
+            EMISSION = c * toon_ambient(vec3(0.0, 1.0, 0.0));
         }
         """;
 }

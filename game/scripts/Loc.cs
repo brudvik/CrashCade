@@ -1,0 +1,211 @@
+using System.Text.RegularExpressions;
+
+namespace CrashCade.Game;
+
+public enum Language
+{
+    Norwegian,
+    English,
+}
+
+/// <summary>
+/// The game's text in Norwegian (the source language) and English. The Norwegian text is the key:
+/// <c>Loc.T("Bli med")</c> gives "Join" in English. <see cref="F"/> formats, and messages that arrive already
+/// filled in (from the network code, UPnP and so on) are matched against the format strings, so
+/// "Port 7777 er åpnet …" still translates.
+/// </summary>
+public static class Loc
+{
+    public static Language Language { get; set; } = Language.Norwegian;
+
+    public static bool English => Language == Language.English;
+
+    public static string T(string norwegian)
+    {
+        if (!English || string.IsNullOrEmpty(norwegian)) return norwegian;
+        if (Table.TryGetValue(norwegian, out string? english)) return english;
+
+        // Several lines (e.g. host info): translate each.
+        if (norwegian.Contains('\n')) return string.Join("\n", norwegian.Split('\n').Select(T));
+
+        foreach ((Regex pattern, string format) in Templates.Value)
+        {
+            Match m = pattern.Match(norwegian);
+            if (!m.Success) continue;
+            object[] args = m.Groups.Cast<Group>().Skip(1).Select(g => (object)T(g.Value)).ToArray();
+            return string.Format(format, args);
+        }
+
+        return norwegian;
+    }
+
+    /// <summary>Translates a format string, then fills it in.</summary>
+    public static string F(string norwegianFormat, params object[] args) => string.Format(T(norwegianFormat), args);
+
+    /// <summary>"3. PLASS!" / "3RD PLACE!"</summary>
+    public static string Place(int position)
+    {
+        if (!English) return $"{position}. PLASS!";
+        string suffix = (position % 100) is >= 11 and <= 13 ? "TH" : (position % 10) switch { 1 => "ST", 2 => "ND", 3 => "RD", _ => "TH" };
+        return $"{position}{suffix} PLACE!";
+    }
+
+    private static readonly string[] EnglishBotNames =
+    [
+        "Turbo-Tina", "Tyre-Tyler", "Crash-Cathy", "Slide-Sam", "Brake-Betty", "Gas-Gary", "Rally-Rita",
+    ];
+
+    /// <summary>The default name of bot <paramref name="index"/> in the current language.</summary>
+    public static string DefaultBotName(int index) =>
+        English ? EnglishBotNames[index % EnglishBotNames.Length] : CrashCade.Net.BotRoster.DefaultNames[index % CrashCade.Net.BotRoster.DefaultNames.Length];
+
+    /// <summary>Picks the singular or plural text: <c>Loc.Count(n, "spant 1 bil", "spant {0} biler")</c>.</summary>
+    public static string Count(int n, string one, string many) => n == 1 ? T(one) : F(many, n);
+
+    private static readonly Lazy<List<(Regex, string)>> Templates = new(() => Table
+        .Where(kv => kv.Key.Contains('{'))
+        .Select(kv => (new Regex("^" + Regex.Replace(Regex.Escape(kv.Key), @"\\\{\d+(:[^}]*)?}", "(.+?)") + "$", RegexOptions.Singleline), kv.Value))
+        .ToList());
+
+    private static readonly Dictionary<string, string> Table = new()
+    {
+        // Main menu
+        ["Kaosracing i lekerommet!"] = "Chaos racing in the playroom!",
+        ["Spill og musikk av Kjell Arne Brudvik"] = "Game and music by Kjell Arne Brudvik",
+        ["Navn"] = "Name",
+        ["Hva skal de andre se?"] = "What should the others see?",
+        ["Spill mot bots"] = "Play against bots",
+        ["Host spill"] = "Host game",
+        ["Romkode eller IP-adresse"] = "Room code or IP address",
+        ["Bli med"] = "Join",
+        ["Innstillinger"] = "Settings",
+        ["Avslutt"] = "Quit",
+        ["Spiller"] = "Player",
+        ["Steam: innlogget som {0}. Romkoder og invitasjoner er på."] = "Steam: signed in as {0}. Room codes and invites are on.",
+        ["Uten Steam: bare direkte IP. {0}"] = "Without Steam: direct IP only. {0}",
+        ["Skriv adressen som 192.168.1.20 eller 192.168.1.20:7777."] = "Write the address like 192.168.1.20 or 192.168.1.20:7777.",
+        ["Romkoder krever Steam. {0}"] = "Room codes need Steam. {0}",
+        ["Leter etter rom {0} …"] = "Looking for room {0} …",
+        ["Blir med i rommet via Steam …"] = "Joining the room via Steam …",
+        ["Det er ditt eget rom. Romkoden er for vennene dine."] = "That's your own room. The room code is for your friends.",
+        ["Kobler til hosten via Steam …"] = "Connecting to the host via Steam …",
+        ["Kunne ikke koble til: {0}"] = "Could not connect: {0}",
+        ["Mistet forbindelsen."] = "Lost the connection.",
+
+        // Lobby and hosting
+        ["Lobby"] = "Lobby",
+        ["Kobler til …"] = "Connecting …",
+        ["Kopier"] = "Copy",
+        ["Inviter venner"] = "Invite friends",
+        ["Fyll opp med bots til 4 biler"] = "Fill up with bots to 4 cars",
+        ["Forlat (Esc)"] = "Leave (Esc)",
+        ["Romkode: {0}"] = "Room code: {0}",
+        ["klar"] = "ready",
+        ["venter"] = "waiting",
+        ["(deg)"] = "(you)",
+        ["Ikke klar likevel"] = "Not ready after all",
+        ["Klar! (Enter)"] = "Ready! (Enter)",
+        ["Et løp pågår. Du blir med i neste."] = "A race is on. You'll join the next one.",
+        ["Løpet starter når alle er klare."] = "The race starts when everyone is ready.",
+        ["Direkte IP er av: {0}"] = "Direct IP is off: {0}",
+        ["Lager Steam-rom …"] = "Creating a Steam room …",
+        ["Direkte IP (reserve): port {0}, samme nettverk: {1}"] = "Direct IP (fallback): port {0}, same network: {1}",
+        ["Prøver å åpne porten i ruteren (UPnP) …"] = "Trying to open the port in the router (UPnP) …",
+        ["Ruteren støtter ikke UPnP. Venner utenfor ditt nettverk når deg bare med portvideresending (Steam kommer)."] = "The router doesn't support UPnP. Friends outside your network can only reach you with port forwarding (or Steam).",
+        ["Ruteren nektet å åpne porten (UPnP). Venner utenfor ditt nettverk når deg ikke ennå."] = "The router refused to open the port (UPnP). Friends outside your network can't reach you yet.",
+        ["Port {0} er åpnet. Venner over internett kan bli med på {1}"] = "Port {0} is open. Friends over the internet can join at {1}",
+        ["UPnP feilet: {0}"] = "UPnP failed: {0}",
+        ["Du hoster: endringer gjelder alle, fra neste løp."] = "You're hosting: changes apply to everyone from the next race.",
+
+        // Messages from the network code
+        ["Fikk ikke kontakt med hosten. Sjekk adressen, og at porten er åpen."] = "Couldn't reach the host. Check the address, and that the port is open.",
+        ["Mistet forbindelsen til hosten (tidsavbrudd)."] = "Lost the connection to the host (timed out).",
+        ["Hosten avviste tilkoblingen (fullt, eller annen versjon av spillet)."] = "The host turned the connection down (full, or a different version of the game).",
+        ["Hosten avsluttet spillet."] = "The host ended the game.",
+        ["Frakoblet."] = "Disconnected.",
+        ["Frakoblet ({0})."] = "Disconnected ({0}).",
+        ["Frakoblet av hosten."] = "Disconnected by the host.",
+        ["Kunne ikke lytte på UDP-port {0}. Er den i bruk av et annet program?"] = "Couldn't listen on UDP port {0}. Is another program using it?",
+        ["Hosten har en annen versjon av spillet (protokoll {0}, du har {1})."] = "The host has a different version of the game (protocol {0}, you have {1}).",
+
+        // HUD
+        ["{0} KM/T"] = "{0} KM/H",
+        ["AV {0}"] = "OF {0}",
+        ["RUNDE {0}/{1}"] = "LAP {0}/{1}",
+        ["{0}   Beste: {1}"] = "{0}   Best: {1}",
+        ["{0}: bruk"] = "{0}: use",
+        ["SLIPSTRØM"] = "SLIPSTREAM",
+        ["KLINKEKULER"] = "MARBLES",
+        ["FJÆRSPRETT"] = "SPRING",
+        ["TURBO!"] = "TURBO!",
+        ["MEDVIND +{0} %"] = "TAILWIND +{0} %",
+        ["RESULTATER"] = "RESULTS",
+        ["LEKEROMMET"] = "THE PLAYROOM",
+        ["Gjør deg klar!"] = "Get ready!",
+        ["KJØR!"] = "GO!",
+        ["SEIER!"] = "VICTORY!",
+        ["Venter på de andre … {0}"] = "Waiting for the others … {0}",
+        ["Løpet avsluttes om {0}!"] = "The race ends in {0}!",
+        ["SISTE RUNDE!"] = "FINAL LAP!",
+        ["Enter / Start: omkamp"] = "Enter / Start: rematch",
+        ["Du er klar. Venter på de andre ({0}/{1})"] = "You're ready. Waiting for the others ({0}/{1})",
+        ["Enter / Start: klar for omkamp ({0}/{1} klare)"] = "Enter / Start: ready for a rematch ({0}/{1} ready)",
+        ["{0} gass   {1} brems   {2}/{3} styr   {4} drift (eller brems + sving)   {5} bruk gave\n{6} tilbake på banen   F1/Tab tuning   M musikk   F3 FPS   Esc til menyen   •   Håndkontroller: RT/LT, venstre stikke, RB drift, X gave"] =
+            "{0} throttle   {1} brake   {2}/{3} steer   {4} drift (or brake + steer)   {5} use gift\n{6} back on track   F1/Tab tuning   M music   F3 FPS   Esc to menu   •   Gamepad: RT/LT, left stick, RB drift, X gift",
+        ["{0} FPS  ·  tregeste bilde {1} ms{2}"] = "{0} FPS  ·  slowest frame {1} ms{2}",
+
+        // Awards
+        ["Dultekongen"] = "Bump King",
+        ["Uheldigste sjåfør"] = "Unluckiest Driver",
+        ["Kamikaze"] = "Kamikaze",
+        ["spant 1 bil"] = "spun 1 car",
+        ["spant {0} biler"] = "spun {0} cars",
+        ["spant rundt 1 gang"] = "spun out once",
+        ["spant rundt {0} ganger"] = "spun out {0} times",
+        ["1 front mot front"] = "1 head-on",
+        ["{0} front mot front"] = "{0} head-ons",
+
+        // In the world
+        ["SPRETT!"] = "SPRING!",
+        ["SLIPSTRØM!"] = "SLIPSTREAM!",
+        ["EVENTYR"] = "STORIES",
+
+        // Settings
+        ["INNSTILLINGER"] = "SETTINGS",
+        ["Generelt"] = "General",
+        ["Lyd"] = "Sound",
+        ["Skjerm"] = "Display",
+        ["Kontroller"] = "Controls",
+        ["Språk"] = "Language",
+        ["Vis FPS"] = "Show FPS",
+        ["Kameraristing ved smell"] = "Camera shake on crashes",
+        ["Musikk"] = "Music",
+        ["Musikkvolum"] = "Music volume",
+        ["Lydeffekter"] = "Sound effects",
+        ["Hovedvolum"] = "Master volume",
+        ["Fullskjerm"] = "Fullscreen",
+        ["Oppløsning (i vindu)"] = "Resolution (windowed)",
+        ["Vertikal synk (VSync)"] = "Vertical sync (VSync)",
+        ["Handling"] = "Action",
+        ["Tast"] = "Key",
+        ["Alternativ"] = "Alternative",
+        ["Gass"] = "Throttle",
+        ["Brems / rygg"] = "Brake / reverse",
+        ["Styr venstre"] = "Steer left",
+        ["Styr høyre"] = "Steer right",
+        ["Drift"] = "Drift",
+        ["Bruk gave"] = "Use gift",
+        ["Tilbake på banen"] = "Back on track",
+        ["Trykk en tast …"] = "Press a key …",
+        ["(ingen)"] = "(none)",
+        ["Standardtaster"] = "Default keys",
+        ["Klikk en tast for å endre den. Esc avbryter, Delete fjerner."] = "Click a key to change it. Esc cancels, Delete clears.",
+        ["Håndkontroller: RT gass, LT brems, venstre stikke styr, RB drift, X gave, Back tilbake på banen."] = "Gamepad: RT throttle, LT brake, left stick steer, RB drift, X gift, Back back on track.",
+        ["Lukk (Esc)"] = "Close (Esc)",
+        ["PÅ"] = "ON",
+        ["Bots"] = "Bots",
+        ["Gi botene egne navn. Tomt felt gir standardnavnet. Når du hoster, ser alle navnene du velger."] = "Give the bots your own names. Leave a field empty for the default name. When you host, everyone sees the names you choose.",
+        ["Bot {0}"] = "Bot {0}",
+        ["AV"] = "OFF",
+    };
+}

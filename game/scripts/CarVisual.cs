@@ -17,6 +17,7 @@ public partial class CarVisual : Node3D
     private static readonly Color Tier2Spark = new(1f, 0.6f, 0.15f);
     private const float WheelRadius = 0.42f;
 
+    private MeshInstance3D _contactShadow = null!;
     private Node3D _tilt = null!;
     private Node3D _squash = null!;
     private Node3D[] _frontWheels = [];
@@ -44,6 +45,9 @@ public partial class CarVisual : Node3D
     private float _stretchVelocity;
     private float _hop;
     private float _hopVelocity;
+
+    /// <summary>Height from the simulation (jumps off ramps and springs), on top of the visual hop.</summary>
+    private float _height;
     private float _wheelAngle;
     private float _blinkTimer = 2f;
     private float _surprise;
@@ -90,6 +94,9 @@ public partial class CarVisual : Node3D
             Position = new Vector3(0, 3.3f, 0),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         });
+
+        _contactShadow = ContactShadow();
+        AddChild(_contactShadow);
 
         _tilt = new Node3D { Name = "Tilt" };
         AddChild(_tilt);
@@ -231,7 +238,9 @@ public partial class CarVisual : Node3D
     /// <summary>Draws the car at an interpolated simulation state and runs its animations and effects.</summary>
     public void UpdateFrom(in CarState s, float steer, CarParams p, float delta)
     {
-        Position = s.Position.ToGodot(_hop);
+        if (_height > 0.4f && s.Height <= 0f) _stretchVelocity -= 4f;
+        _height = s.Height;
+        Position = s.Position.ToGodot(_hop + _height);
         Rotation = new Vector3(0, Convert.HeadingToYaw(s.Heading), 0);
 
         Vector3 velocity = s.Velocity.ToGodot();
@@ -253,6 +262,7 @@ public partial class CarVisual : Node3D
         _roll = Mathf.Lerp(_roll, Mathf.Clamp(s.YawRate * Mathf.Abs(speed) * 0.007f, -0.16f, 0.16f), blend);
         _pitch = Mathf.Lerp(_pitch, Mathf.Clamp(accel * 0.0025f, -0.08f, 0.08f), blend);
         _tilt.Rotation = new Vector3(_roll, 0, _pitch);
+        PlaceContactShadow();
 
         foreach (Node3D wheel in _frontWheels) wheel.Rotation = new Vector3(0, -steer * 0.45f, 0);
         _wheelAngle -= speed * delta / WheelRadius;
@@ -281,9 +291,11 @@ public partial class CarVisual : Node3D
     {
         if (celebrate && _hop <= 0f && _rng.NextSingle() < delta * 1.2f) _hopVelocity = 5f + _rng.NextSingle() * 3f;
         AnimateSpring(delta);
+        _height = 0f;
         Position = position + new Vector3(0, _hop, 0);
         Rotation = new Vector3(0, yaw, 0);
         _tilt.Rotation = Vector3.Zero;
+        PlaceContactShadow();
         _stars.Visible = false;
         _shield.Visible = false;
         AnimateFace(0f, angry: false, happy: celebrate, delta, dizzy: false);
@@ -438,6 +450,43 @@ public partial class CarVisual : Node3D
         curve.AddPoint(new Vector2(0f, 1f));
         curve.AddPoint(new Vector2(1f, 0.2f));
         return curve;
+    }
+
+    /// <summary>
+    /// A soft dark oval on the ground under the car. The sun's hard shadow falls off to one side; this one
+    /// stays right underneath so the car sits on the road instead of floating over it.
+    /// </summary>
+    private static MeshInstance3D ContactShadow() => new()
+    {
+        Name = "ContactShadow",
+        Mesh = new PlaneMesh { Size = new Vector2(4.3f, 3.0f) },
+        MaterialOverride = new ShaderMaterial { Shader = ContactShadowShader },
+        CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+    };
+
+    private static readonly Shader ContactShadowShader = new()
+    {
+        Code = """
+            shader_type spatial;
+            render_mode unshaded, blend_mix, depth_draw_never, shadows_disabled, fog_disabled;
+
+            uniform vec4 tint : source_color = vec4(0.14, 0.08, 0.28, 0.7);
+
+            void fragment() {
+                float d = length(UV * 2.0 - 1.0);
+                ALBEDO = tint.rgb;
+                ALPHA = tint.a * (1.0 - smoothstep(0.45, 1.0, d));
+            }
+            """,
+    };
+
+    /// <summary>Keeps the contact shadow on the ground while the car hops, shrinking it as the car rises.</summary>
+    private void PlaceContactShadow()
+    {
+        float lift = _hop + _height;
+        float shrink = 1f / (1f + lift * 0.35f);
+        _contactShadow.Position = new Vector3(0, 0.065f - lift, 0);
+        _contactShadow.Scale = new Vector3(shrink, 1f, shrink);
     }
 
     private static CpuParticles3D Particles(int amount, float lifetime, Color color, float minScale, float maxScale, Vector3 gravity, bool sphere, bool glow = false)

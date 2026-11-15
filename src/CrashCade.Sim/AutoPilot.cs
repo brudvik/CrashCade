@@ -23,8 +23,19 @@ public static class AutoPilot
         float aheadDistance = q.Distance + bot.LookAhead + speed * 0.5f;
         (Vector2 target, Vector2 tangent) = track.SampleAt(aheadDistance);
 
-        float maxOffset = MathF.Max(0f, track.HalfWidth - 2.5f);
-        float lateral = Math.Clamp(bot.LateralOffset + bot.LineWobble * MathF.Sin(aheadDistance * 0.03f), -maxOffset, maxOffset);
+        // Stay inside the walls, and line up early for a narrowing.
+        float minLateral = -track.HalfWidth;
+        float maxLateral = track.HalfWidth;
+        for (float ahead = 0f; ahead <= 22f; ahead += 5.5f)
+        {
+            (float min, float max, _, _) = track.Features.WallsAt(track, aheadDistance + ahead);
+            minLateral = MathF.Max(minLateral, min);
+            maxLateral = MathF.Min(maxLateral, max);
+        }
+
+        float margin = MathF.Min(2.5f, (maxLateral - minLateral) / 2f);
+        float wanted = bot.LateralOffset + bot.LineWobble * MathF.Sin(aheadDistance * 0.03f);
+        float lateral = Math.Clamp(wanted, minLateral + margin, maxLateral - margin);
         target += new Vector2(-tangent.Y, tangent.X) * lateral;
 
         Vector2 toTarget = target - s.Position;
@@ -33,5 +44,38 @@ public static class AutoPilot
         float throttle = (MathF.Abs(angleError) > 0.6f && speed > 18f ? 0.3f : 1f) * bot.Throttle;
 
         return new CarInput(throttle, 0f, steer, false, false);
+    }
+
+    /// <summary>
+    /// A bot in a world: the line-following above, plus stopping for a passing train and using items after
+    /// a moment. <paramref name="cruise"/> is for cars that have finished and just roll on.
+    /// </summary>
+    public static CarInput Drive(RaceCar car, World world, bool cruise = false)
+    {
+        BotProfile bot = cruise ? car.Bot with { Throttle = 0.75f } : car.Bot;
+        CarInput input = Drive(car.State, world.Track, car.TrackHint, bot);
+
+        Track track = world.Track;
+        if (track.Features.Crossing is { } crossing && world.Train.Phase != TrainPhase.Idle)
+        {
+            float ahead = TrackFeatures.Delta(track, car.State.TrackDistance, crossing.Distance);
+            float speed = car.State.ForwardSpeed;
+            float stopAt = TrackHazards.StopDistance(crossing, car.Params) + 1.5f;
+            float brakingDistance = speed * speed / (2f * car.Params.BrakeDeceleration) + speed * 0.25f;
+            if (ahead > 0f && ahead < stopAt + brakingDistance + 2f)
+            {
+                input = input with { Throttle = 0f, Brake = speed > 1f ? 1f : 0f, Steer = input.Steer * 0.3f };
+            }
+        }
+
+        if (!cruise && car.State.Item != ItemKind.None)
+        {
+            // Bots fire on a car-specific delay, toggling the button so each press counts.
+            float delay = 1.5f + (car.Id % 3) * 0.8f;
+            bool fire = car.State.ItemHeldTime > delay && world.Tick % 2 == 0;
+            input = input with { UseItem = fire };
+        }
+
+        return input;
     }
 }

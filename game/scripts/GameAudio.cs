@@ -18,9 +18,10 @@ public partial class GameAudio : Node
 
     private AudioStreamWav _bonk = null!, _boing = null!, _crash = null!, _whoosh = null!, _skid = null!;
     private AudioStreamWav _click = null!, _ding = null!, _fanfare = null!, _cheer = null!, _beep = null!, _go = null!;
+    private AudioStreamWav _bell = null!, _horn = null!, _rattle = null!, _pickup = null!;
     private AudioStreamPlayer _music = null!;
     private bool _musicMuted;
-    private float _musicVolume = -13f;
+    private float _musicVolume = -15f;
 
     public static GameAudio? Instance { get; private set; }
 
@@ -43,8 +44,12 @@ public partial class GameAudio : Node
         _cheer = Synth.ToWav(Synth.Cheer());
         _beep = Synth.ToWav(Synth.Beep(587f, 0.18f));
         _go = Synth.ToWav(Synth.Go());
+        _bell = Synth.ToWav(Synth.Bell());
+        _horn = Synth.ToWav(Synth.Horn());
+        _rattle = Synth.ToWav(Synth.Rattle());
+        _pickup = Synth.ToWav(Synth.Pickup());
 
-        _music = new AudioStreamPlayer { Stream = Synth.ToWav(Synth.Music(), loop: true), Bus = MusicBus, VolumeDb = _musicVolume };
+        _music = new AudioStreamPlayer { Stream = LoadTheme() ?? Synth.ToWav(Synth.Music(), loop: true), Bus = MusicBus, VolumeDb = _musicVolume };
         AddChild(_music);
         _music.Play();
     }
@@ -62,21 +67,53 @@ public partial class GameAudio : Node
         {
             ["bonk"] = _bonk, ["boing"] = _boing, ["crash"] = _crash, ["whoosh"] = _whoosh, ["skid"] = _skid,
             ["click"] = _click, ["ding"] = _ding, ["fanfare"] = _fanfare, ["cheer"] = _cheer, ["beep"] = _beep, ["go"] = _go,
-            ["music"] = (AudioStreamWav)_music.Stream,
+            ["bell"] = _bell, ["horn"] = _horn, ["rattle"] = _rattle, ["pickup"] = _pickup,
+            ["music"] = Synth.ToWav(Synth.Music(), loop: true),
         };
         foreach ((string name, AudioStreamWav wav) in sounds) wav.SaveToWav(Path.Combine(directory, name + ".wav"));
     }
 
-    public void ToggleMusic()
+    /// <summary>The game's theme song, "CrashCade Theme" by Kjell Arne Brudvik. Null if the file is missing.</summary>
+    private const string ThemePath = "res://assets/music/ka-brudvik-crashcade-theme.mp3";
+
+    private static AudioStream? LoadTheme()
     {
-        _musicMuted = !_musicMuted;
+        if (!ResourceLoader.Exists(ThemePath)) return null;
+        var theme = GD.Load<AudioStream>(ThemePath);
+        if (theme is AudioStreamMP3 mp3) mp3.Loop = true;
+        GD.Print($"[CrashCade] Musikk: {ThemePath.GetFile()} ({theme.GetLength():0} s)");
+        return theme;
+    }
+
+    public void ToggleMusic() => SetMusicOn(_musicMuted);
+
+    public void SetMusicOn(bool on)
+    {
+        _musicMuted = !on;
         AudioServer.SetBusMute(AudioServer.GetBusIndex(MusicBus), _musicMuted);
+    }
+
+    /// <summary>Volumes from the settings, 0–1 each.</summary>
+    public void ApplyVolumes(float master, float music, float sfx, bool musicOn)
+    {
+        SetBusVolume("Master", master);
+        SetBusVolume(MusicBus, music);
+        SetBusVolume(SfxBus, sfx);
+        SetMusicOn(musicOn);
+    }
+
+    private static void SetBusVolume(string bus, float volume)
+    {
+        int index = AudioServer.GetBusIndex(bus);
+        if (index < 0) return;
+        AudioServer.SetBusVolumeDb(index, Mathf.LinearToDb(Mathf.Max(volume, 0.0001f)));
+        if (bus != MusicBus) AudioServer.SetBusMute(index, volume <= 0.001f);
     }
 
     /// <summary>Quieter music during races, a bit louder in menus.</summary>
     public void SetMusicForRace(bool racing, float delta)
     {
-        float target = racing ? -18f : -12f;
+        float target = racing ? -19f : -14f;
         _musicVolume = Mathf.Lerp(_musicVolume, target, 1f - Mathf.Exp(-2f * delta));
         _music.VolumeDb = _musicVolume;
     }
@@ -112,6 +149,13 @@ public partial class GameAudio : Node
                 break;
         }
     }
+
+    public void CrossingBell(Vector3 position) => PlayAt(_bell, position, -6f);
+    public void TrainHorn(Vector3 position) => PlayAt(_horn, position, -2f);
+    public void Marbles(Vector3 position) => PlayAt(_rattle, position, -3f, 0.9f + _rng.NextSingle() * 0.2f);
+    public void Spring(Vector3 position) => PlayAt(_boing, position, -1f, 0.75f);
+    public void Pickup() => Play2D(_pickup, -6f);
+    public void BallHit(Vector3 position) => PlayAt(_boing, position, 0f, 0.55f);
 
     public void Boost(Vector3 position) => PlayAt(_whoosh, position, -2f, 0.95f + _rng.NextSingle() * 0.1f);
 

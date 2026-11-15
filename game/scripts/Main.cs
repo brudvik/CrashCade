@@ -18,6 +18,8 @@ namespace CrashCade.Game;
 public partial class Main : Node3D
 {
     private readonly ClientSettings _settings = ClientSettings.Load();
+    private SettingsPanel? _settingsPanel;
+    private (bool Fullscreen, string Resolution, bool VSync)? _appliedDisplay;
     private readonly string[] _args = OS.GetCmdlineUserArgs();
 
     private CarParams _tuningParams = null!;
@@ -63,6 +65,9 @@ public partial class Main : Node3D
     public override void _Ready()
     {
         GameInput.RegisterActions();
+        GameInput.ImportKeys(_settings.Keys);
+        Loc.Language = _settings.Language == "en" ? Language.English : Language.Norwegian;
+        if (ArgValue("--lang") is { } lang) Loc.Language = lang == "en" ? Language.English : Language.Norwegian;
         ThemeDB.FallbackFont = UiTheme.Body;
 
         // Clean edges: FXAA smooths both geometry and the ink lines (MSAA would not touch the lines and makes
@@ -124,9 +129,7 @@ public partial class Main : Node3D
         _camera.AddChild(Toon.CreateOutlinePass());
         _camera.Snap(_menuTrack.SampleAt(0f).Position.ToGodot());
 
-        _hud = new Hud { Name = "Hud", Visible = false };
-        AddChild(_hud);
-        _hud.SetTrack(_menuTrack);
+        CreateHud();
 
         _tuning = new TuningPanel { Name = "Tuning" };
         AddChild(_tuning);
@@ -136,27 +139,10 @@ public partial class Main : Node3D
         if (ArgValue("--name") is { } name) _settings.Name = name;
         else if (_settings.Name.Length == 0 && SteamService.IsAvailable) _settings.Name = SteamService.PersonaName;
 
-        _menu = new MainMenu { Name = "Menu" };
-        AddChild(_menu);
-        _menu.Setup(_settings);
-        _menu.OfflineRequested += StartOffline;
-        _menu.HostRequested += StartHost;
-        _menu.JoinRequested += () => StartJoin(_menu.Address);
-        _menu.SetSteamStatus(SteamService.IsAvailable
-            ? $"Steam: innlogget som {SteamService.PersonaName}. Romkoder og invitasjoner er på."
-            : $"Uten Steam: bare direkte IP. {SteamService.Error}");
-
-        _lobby = new LobbyPanel { Name = "Lobby", Visible = false };
-        AddChild(_lobby);
-        _lobby.Setup();
-        _lobby.ReadyToggled += ToggleReady;
-        _lobby.FillBotsToggled += fill => _client?.SetFillWithBots(fill);
-        _lobby.LeaveRequested += () => Leave(null);
-        _lobby.CopyCodeRequested += () =>
-        {
-            if (_steamLobby?.RoomCode is { } code) DisplayServer.ClipboardSet(code);
-        };
-        _lobby.InviteRequested += () => _steamLobby?.InviteFriends();
+        CreateMenu();
+        CreateLobby();
+        ApplySettings();
+        if (int.TryParse(ArgValue("--settings-tab"), out int settingsTab)) OpenSettings(settingsTab);
 
         Effects.Disabled = HasArg("--no-fx");
         if (HasArg("--no-skids")) skids.ProcessMode = ProcessModeEnum.Disabled;
@@ -186,16 +172,17 @@ public partial class Main : Node3D
 
         if (_session == null) return;
 
-        CarInput input = _autopilot && _session.LocalCar is { } car && _session.Track is { } track
-            ? AutoPilot.Drive(car.State, track, car.TrackHint)
+        CarInput input = _autopilot && _session.LocalCar is { } car && _session.World is { } world
+            ? AutoPilot.Drive(car, world)
             : GameInput.Read();
         if (_autopilot && HasArg("--autodrift") && MathF.Abs(input.Steer) > 0.5f) input = input with { Drift = true };
         _session.Tick(input, Input.IsActionJustPressed(GameInput.ResetCar));
+        ReactToCarEvents();
         RunCrashTest();
 
         if (_client is { Status: ClientStatus.Disconnected } client)
         {
-            Leave(client.DisconnectReason ?? "Mistet forbindelsen.");
+            Leave(Loc.T(client.DisconnectReason ?? "Mistet forbindelsen."));
             return;
         }
 
@@ -213,7 +200,7 @@ public partial class Main : Node3D
         if (_session.LocalCar is { } local)
         {
             CarEvents events = local.State.Events;
-            if ((events & (CarEvents.WallHit | CarEvents.CarHit)) != 0 && local.State.ImpactSpeed > 4f) _camera.AddShake(local.State.ImpactSpeed / 25f);
+            if ((events & (CarEvents.WallHit | CarEvents.CarHit | CarEvents.HazardHit)) != 0 && local.State.ImpactSpeed > 4f) _camera.AddShake(local.State.ImpactSpeed / 25f);
             if ((events & (CarEvents.Spun | CarEvents.HeadOnCrash | CarEvents.WallSlam)) != 0) _camera.AddShake(0.8f);
         }
     }
@@ -222,14 +209,36 @@ public partial class Main : Node3D
     {
         if (Input.IsActionJustPressed("ui_cancel"))
         {
-            if (_session != null) Leave(null);
-            else GetTree().Quit();
-            return;
+            if (_settingsPanel != null)
+            {
+                if (!_settingsPanel.Busy) CloseSettings();
+            }
+            else if (_session != null)
+            {
+                Leave(null);
+                return;
+            }
+            else
+            {
+                GetTree().Quit();
+                return;
+            }
         }
 
         if (Input.IsActionJustPressed(GameInput.ToggleTuning)) ToggleTuning();
-        if (Input.IsActionJustPressed(GameInput.ToggleMusic)) _audio.ToggleMusic();
-        if (Input.IsActionJustPressed(GameInput.ToggleFps)) _fps.Visible = !_fps.Visible;
+        if (Input.IsActionJustPressed(GameInput.ToggleMusic))
+        {
+            _audio.ToggleMusic();
+            _settings.MusicOn = !_audio.MusicMuted;
+            _settings.Save();
+        }
+
+        if (Input.IsActionJustPressed(GameInput.ToggleFps))
+        {
+            _fps.Visible = !_fps.Visible;
+            _settings.ShowFps = _fps.Visible;
+            _settings.Save();
+        }
         UpdateFpsCounter((float)delta);
         _audio.SetMusicForRace(_session?.LocalCar != null && _session.View?.Phase == RacePhase.Racing, (float)delta);
         SaveScreenshotIfDue((float)delta);
@@ -282,6 +291,7 @@ public partial class Main : Node3D
         bool finished = view.Phase == RacePhase.Finished;
         float alpha = (float)Engine.GetPhysicsInterpolationFraction();
         _visuals.UpdateCars(session, alpha, delta, finished ? view.Standings() : null);
+        _playroom.Props.Update(session.World, alpha, delta);
 
         if (local.Finished && !_localFinishedShown)
         {
@@ -319,8 +329,167 @@ public partial class Main : Node3D
             _camera.Follow(_visuals.PositionOf(local), local.State.Velocity.ToGodot(), delta, boosting ? 0.12f : 0f);
             _speedLines.SetTarget(boosting ? 1f : 0f, delta);
         }
-        _hud.UpdateFrom(session.View!, local, session.RematchHint, session);
+        _hud.UpdateFrom(session.View!, local, session);
         UpdateStartLights(session.View!);
+    }
+
+    private void CreateHud()
+    {
+        _hud = new Hud { Name = "Hud", Visible = false };
+        AddChild(_hud);
+        _hud.SetTrack(_menuTrack);
+    }
+
+    private void CreateMenu()
+    {
+        _menu = new MainMenu { Name = "Menu" };
+        AddChild(_menu);
+        _menu.Setup(_settings);
+        _menu.OfflineRequested += StartOffline;
+        _menu.HostRequested += StartHost;
+        _menu.JoinRequested += () => StartJoin(_menu.Address);
+        _menu.SettingsRequested += () => OpenSettings();
+        _menu.QuitRequested += () => GetTree().Quit();
+        _menu.SetSteamStatus(SteamService.IsAvailable
+            ? Loc.F("Steam: innlogget som {0}. Romkoder og invitasjoner er på.", SteamService.PersonaName)
+            : Loc.F("Uten Steam: bare direkte IP. {0}", SteamService.Error ?? ""));
+    }
+
+    private void CreateLobby()
+    {
+        _lobby = new LobbyPanel { Name = "Lobby", Visible = false };
+        AddChild(_lobby);
+        _lobby.Setup();
+        _lobby.ReadyToggled += ToggleReady;
+        _lobby.FillBotsToggled += fill => _client?.SetFillWithBots(fill);
+        _lobby.LeaveRequested += () => Leave(null);
+        _lobby.CopyCodeRequested += () =>
+        {
+            if (_steamLobby?.RoomCode is { } code) DisplayServer.ClipboardSet(code);
+        };
+        _lobby.InviteRequested += () => _steamLobby?.InviteFriends();
+    }
+
+    private void OpenSettings(int tab = 0)
+    {
+        if (_settingsPanel != null) return;
+        _settingsPanel = new SettingsPanel { Name = "Settings" };
+        AddChild(_settingsPanel);
+        _settingsPanel.Setup(_settings, tab);
+        _settingsPanel.Changed += () =>
+        {
+            ApplySettings();
+            _settings.Save();
+        };
+        _settingsPanel.LanguageChanged += () => Callable.From(RebuildForLanguage).CallDeferred();
+        _settingsPanel.Closed += CloseSettings;
+    }
+
+    private void CloseSettings()
+    {
+        _settingsPanel?.QueueFree();
+        _settingsPanel = null;
+    }
+
+    /// <summary>Menus are built with their text, so a language change builds them again (only possible from the menu).</summary>
+    private void RebuildForLanguage()
+    {
+        RememberName();
+        Loc.Language = _settings.Language == "en" ? Language.English : Language.Norwegian;
+        int tab = _settingsPanel?.CurrentTab ?? 0;
+        CloseSettings();
+
+        _menu.QueueFree();
+        _lobby.QueueFree();
+        _hud.QueueFree();
+        CreateMenu();
+        CreateLobby();
+        CreateHud();
+        _playroom.Props.RefreshTexts();
+        OpenSettings(tab);
+    }
+
+    /// <summary>Sound, HUD and display settings from <see cref="ClientSettings"/>.</summary>
+    private void ApplySettings()
+    {
+        _audio.ApplyVolumes(_settings.MasterVolume, _settings.MusicVolume, _settings.SfxVolume, _settings.MusicOn);
+        _fps.Visible = _settings.ShowFps;
+        FollowCamera.ShakeEnabled = _settings.CameraShake;
+
+        // Recordings and headless runs pick their own window; don't fight them.
+        string[] engineArgs = OS.GetCmdlineArgs();
+        bool scripted = DisplayServer.GetName() == "headless" || engineArgs.Any(a => a is "--resolution" or "--write-movie" or "--fullscreen" or "--windowed");
+        var display = (_settings.Fullscreen, _settings.Resolution, _settings.VSync);
+        if (scripted || display == _appliedDisplay) return;
+        bool first = _appliedDisplay == null;
+        _appliedDisplay = display;
+
+        if (!HasArg("--no-vsync")) DisplayServer.WindowSetVsyncMode(_settings.VSync ? DisplayServer.VSyncMode.Enabled : DisplayServer.VSyncMode.Disabled);
+        if (_settings.Fullscreen)
+        {
+            DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
+            return;
+        }
+
+        if (DisplayServer.WindowGetMode() != DisplayServer.WindowMode.Windowed) DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
+        string[] parts = _settings.Resolution.Split('x');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out int w) || !int.TryParse(parts[1], out int h)) return;
+        var size = new Vector2I(w, h);
+        if (first && DisplayServer.WindowGetSize() == size) return;
+        int screen = DisplayServer.WindowGetCurrentScreen();
+        Rect2I usable = DisplayServer.ScreenGetUsableRect(screen);
+        size = new Vector2I(Math.Min(size.X, usable.Size.X), Math.Min(size.Y, usable.Size.Y));
+        DisplayServer.WindowSetSize(size);
+        DisplayServer.WindowSetPosition(usable.Position + (usable.Size - size) / 2);
+    }
+
+    /// <summary>Sounds and comic words for what happened to the cars this tick: gifts, items, the ball, marbles.</summary>
+    private void ReactToCarEvents()
+    {
+        if (_session?.World is not { } world) return;
+        foreach (RaceCar car in _session.Cars)
+        {
+            CarEvents events = car.State.Events;
+            if (events == CarEvents.None) continue;
+            bool local = car == _session.LocalCar;
+            Vector3 at = _visuals.PositionOf(car);
+
+            if ((events & CarEvents.ItemPickup) != 0)
+            {
+                ItemBoxRow row = world.Track.Features.ItemBoxRows[car.State.LastBox / 16];
+                Vector3 box = TrackFeatures.BoxPosition(world.Track, row, car.State.LastBox % 16).ToGodot(1.2f);
+                _effects.Confetti(box, 28);
+                if (local) _audio.Pickup();
+            }
+
+            if ((events & CarEvents.ItemUsed) != 0)
+            {
+                switch (car.PreviousState.Item)
+                {
+                    case ItemKind.Marbles:
+                        _audio.Marbles(at);
+                        break;
+                    case ItemKind.Spring:
+                        _audio.Spring(at);
+                        _effects.Word(at + new Vector3(0, 1.5f, 0), Loc.T("SPRETT!"), new Color(0.6f, 1f, 0.45f));
+                        break;
+                    case ItemKind.Turbo:
+                        _effects.Word(at + new Vector3(0, 1.5f, 0), "TURBO!", UiTheme.Gold);
+                        break;
+                }
+            }
+
+            if ((events & CarEvents.MarbleHit) != 0) _audio.Marbles(at);
+            if ((events & CarEvents.HazardHit) != 0 && car.State.ImpactSpeed > 5f && world.Ball is { } ball
+                && (car.State.Position - ball.Position).Length() < ball.Radius + car.Params.Radius + 0.5f)
+            {
+                _audio.BallHit(at);
+                _effects.Word(at + new Vector3(0, 1.5f, 0), "BOING!", new Color(1f, 0.5f, 0.2f), 1.4f);
+            }
+
+            if (local && (events & CarEvents.SlipstreamBoost) != 0) _effects.Word(at + new Vector3(0, 1.5f, 0), Loc.T("SLIPSTRØM!"), new Color(0.55f, 0.95f, 1f));
+            if (local && (events & CarEvents.PadBoost) != 0) _camera.Punch(6f);
+        }
     }
 
     /// <summary>Countdown beeps, the start signal and the lap chime.</summary>
@@ -388,7 +557,7 @@ public partial class Main : Node3D
         _fpsWorst = Math.Max(_fpsWorst, delta);
         if (_fpsTimer < 1f) return;
         string net = _client is { } c && _server == null ? "  ·  online" : "";
-        _fps.Text = $"{_fpsFrames} FPS  ·  tregeste bilde {_fpsWorst * 1000:0.0} ms{net}";
+        _fps.Text = Loc.F("{0} FPS  ·  tregeste bilde {1} ms{2}", _fpsFrames, (_fpsWorst * 1000).ToString("0.0"), net);
         _fps.LabelSettings.FontColor = _fpsWorst > 0.034f ? new Color(1f, 0.45f, 0.35f) : Colors.White;
         _fpsTimer = 0f;
         _fpsFrames = 0;
@@ -437,6 +606,7 @@ public partial class Main : Node3D
     /// <summary>Menu and lobby: the camera frames the podium, where your car (or everyone's) is on show.</summary>
     private void ShowcaseCamera(float delta)
     {
+        _playroom.Props.Update(null, 0f, delta);
         _visuals.Clear();
         _audio.StopCars();
         _speedLines.SetTarget(0f, delta);
@@ -459,7 +629,8 @@ public partial class Main : Node3D
     {
         RememberName();
         int laps = int.TryParse(ArgValue("--laps"), out int l) ? Math.Clamp(l, 1, 20) : 3;
-        _session = new OfflineSession(PlayerName(), _tuningParams, laps);
+        int? seed = int.TryParse(ArgValue("--seed"), out int s) ? s : null;
+        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName);
     }
 
     /// <summary>
@@ -480,14 +651,14 @@ public partial class Main : Node3D
         }
         catch (Exception e)
         {
-            ipNote = $"Direkte IP er av: {e.Message}";
+            ipNote = Loc.F("Direkte IP er av: {0}", Loc.T(e.Message));
         }
 
         _steamNote = ipNote;
         if (SteamService.IsAvailable && _steamLobby != null)
         {
             transports.Add(new SteamServerTransport());
-            _steamNote = JoinLines(ipNote, "Lager Steam-rom …");
+            _steamNote = JoinLines(ipNote, Loc.T("Lager Steam-rom …"));
             _steamLobby.Host(code =>
             {
                 _steamNote = ipNote;
@@ -495,8 +666,8 @@ public partial class Main : Node3D
             }, error => _steamNote = JoinLines(ipNote, error));
         }
 
-        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams });
-        _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName());
+        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName });
+        _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName()) { BotNames = BotName };
         _session = _client;
         _menu.SetStatus("");
     }
@@ -528,7 +699,7 @@ public partial class Main : Node3D
     {
         if (!SteamService.IsAvailable || _steamLobby == null)
         {
-            _menu.SetStatus($"Romkoder krever Steam. {SteamService.Error}");
+            _menu.SetStatus(Loc.F("Romkoder krever Steam. {0}", SteamService.Error));
             return;
         }
 
@@ -536,7 +707,7 @@ public partial class Main : Node3D
         _steamJoinPending = true;
         _settings.Address = code.ToUpperInvariant();
         _settings.Save();
-        _menu.SetStatus($"Leter etter rom {code.ToUpperInvariant()} …");
+        _menu.SetStatus(Loc.F("Leter etter rom {0} …", code.ToUpperInvariant()));
         _steamLobby.JoinByCode(code, ConnectSteam, SteamJoinFailed);
     }
 
@@ -559,7 +730,7 @@ public partial class Main : Node3D
         }
 
         _menu.SetStatus("Kobler til hosten via Steam …");
-        _client = new RaceClient(new SteamClientTransport(host), PlayerName());
+        _client = new RaceClient(new SteamClientTransport(host), PlayerName()) { BotNames = BotName };
         _session = _client;
     }
 
@@ -574,13 +745,13 @@ public partial class Main : Node3D
     {
         try
         {
-            _client = new RaceClient(new LiteNetClientTransport(host, port), PlayerName());
+            _client = new RaceClient(new LiteNetClientTransport(host, port), PlayerName()) { BotNames = BotName };
             _session = _client;
             _menu.SetStatus("");
         }
         catch (Exception e)
         {
-            Leave($"Kunne ikke koble til: {e.Message}");
+            Leave(Loc.F("Kunne ikke koble til: {0}", Loc.T(e.Message)));
         }
     }
 
@@ -618,7 +789,7 @@ public partial class Main : Node3D
         }
 
         _tuning.Toggle();
-        if (_server != null) _tuning.SetNote("Du hoster: endringer gjelder alle, fra neste løp.");
+        if (_server != null) _tuning.SetNote(Loc.T("Du hoster: endringer gjelder alle, fra neste løp."));
     }
 
     private string HostInfo()
@@ -628,8 +799,8 @@ public partial class Main : Node3D
         if (_steamNote != null) lines.Add(_steamNote);
         if (_ports != null)
         {
-            lines.Add($"Direkte IP (reserve): port {Protocol.DefaultPort}, samme nettverk: {string.Join(", ", PortOpener.LocalAddresses())}");
-            lines.Add(_ports.Status);
+            lines.Add(Loc.F("Direkte IP (reserve): port {0}, samme nettverk: {1}", Protocol.DefaultPort, string.Join(", ", PortOpener.LocalAddresses())));
+            lines.Add(Loc.T(_ports.Status));
         }
 
         return string.Join("\n", lines);
@@ -668,7 +839,10 @@ public partial class Main : Node3D
         _settings.Save();
     }
 
-    private string PlayerName() => _settings.Name.Length > 0 ? _settings.Name : "Spiller";
+    /// <summary>What a bot is called here: the player's own name for it, or the default in their language.</summary>
+    private string BotName(int index) => _settings.BotName(index) ?? Loc.DefaultBotName(index);
+
+    private string PlayerName() => _settings.Name.Length > 0 ? _settings.Name : Loc.T("Spiller");
 
     private static bool TryParseAddress(string text, out string host, out int port)
     {
@@ -699,9 +873,10 @@ public partial class Main : Node3D
         {
             BackgroundMode = Godot.Environment.BGMode.Color,
             BackgroundColor = new Color(0.96f, 0.88f, 0.76f),
+            // Base ambient for everything; toon materials add their own height-based ambient on top (Toon).
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
             AmbientLightColor = new Color(0.72f, 0.76f, 0.95f),
-            AmbientLightEnergy = 0.42f,
+            AmbientLightEnergy = 0.3f,
             TonemapMode = Godot.Environment.ToneMapper.Linear,
             SsaoEnabled = false,
             GlowEnabled = true,
@@ -713,7 +888,7 @@ public partial class Main : Node3D
     private static DirectionalLight3D CreateSun() => new()
     {
         Name = "Sun",
-        RotationDegrees = new Vector3(-58, -32, 0),
+        RotationDegrees = new Vector3(-50, -32, 0),
         LightColor = new Color(1f, 0.95f, 0.86f),
         LightEnergy = 0.78f,
         ShadowEnabled = true,

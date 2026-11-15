@@ -3,37 +3,34 @@ using Godot;
 namespace CrashCade.Game;
 
 /// <summary>
-/// The cartoon look in one place: toon-shaded materials (hard light bands instead of smooth shading)
-/// and a screen-space outline pass that draws dark ink lines along silhouettes and creases.
+/// The cartoon look in one place: toon-shaded materials and a screen-space outline pass that draws dark ink
+/// lines along silhouettes and creases. The toon light (<see cref="LightCode"/>) gives depth with colour
+/// rather than just darkness: lit sides go warm, shadow sides and cast shadows go cool violet, a cool rim
+/// lifts edges on the shadow side, and surfaces darken towards the floor so objects sit on the ground.
 /// </summary>
 public static class Toon
 {
-    private static readonly Dictionary<(Color, float, bool), StandardMaterial3D> Cache = [];
+    private static readonly Dictionary<(Color, float, bool), ShaderMaterial> Cache = [];
+    private static readonly Shader ToonShader = new() { Code = ToonShaderCode };
 
     /// <summary>A toon-shaded material. Materials are shared between identical requests.</summary>
-    public static StandardMaterial3D Material(Color color, float roughness = 0.75f, bool vertexColor = false)
+    public static ShaderMaterial Material(Color color, float roughness = 0.75f, bool vertexColor = false)
     {
-        if (Cache.TryGetValue((color, roughness, vertexColor), out StandardMaterial3D? cached)) return cached;
+        if (Cache.TryGetValue((color, roughness, vertexColor), out ShaderMaterial? cached)) return cached;
 
-        var material = new StandardMaterial3D
-        {
-            AlbedoColor = color,
-            Roughness = roughness,
-            DiffuseMode = BaseMaterial3D.DiffuseModeEnum.Toon,
-            SpecularMode = BaseMaterial3D.SpecularModeEnum.Toon,
-            VertexColorUseAsAlbedo = vertexColor,
-        };
+        var material = new ShaderMaterial { Shader = ToonShader };
+        material.SetShaderParameter("albedo", color);
+        material.SetShaderParameter("roughness", roughness);
+        material.SetShaderParameter("use_vertex_color", vertexColor);
         Cache[(color, roughness, vertexColor)] = material;
         return material;
     }
 
-    /// <summary>Shiny car paint: a crisp toon highlight.</summary>
-    public static StandardMaterial3D Paint(Color color)
+    /// <summary>Shiny car paint: a crisp toon highlight and a stronger cool rim.</summary>
+    public static ShaderMaterial Paint(Color color)
     {
-        var paint = (StandardMaterial3D)Material(color, 0.3f).Duplicate();
-        paint.RimEnabled = true;
-        paint.Rim = 0.3f;
-        paint.RimTint = 0.8f;
+        var paint = (ShaderMaterial)Material(color, 0.3f).Duplicate();
+        paint.SetShaderParameter("rim", 0.55f);
         return paint;
     }
 
@@ -117,6 +114,88 @@ public static class Toon
                 smoothstep(normal_threshold * 0.75, normal_threshold, normal_edge));
             ALBEDO = ink.rgb;
             ALPHA = edge * ink.a;
+        }
+        """;
+
+    /// <summary>
+    /// Toon lighting shared by every lit shader in the game (the toon materials and the wooden floor), so cast
+    /// shadows on the floor get the same tint as the shadow sides of objects. Insert right after
+    /// <c>shader_type</c>. The fragment shader should add <c>EMISSION = ALBEDO * toon_ambient(...)</c>.
+    /// </summary>
+    public const string LightCode = """
+
+        // Height-based ambient on top of the environment's flat ambient: bright neutral from above, cool violet
+        // from the sides, warm bounce from the wooden floor below. Tops read lighter than sides.
+        uniform vec3 ambient_top : source_color = vec3(1.0, 0.97, 0.92);
+        uniform vec3 ambient_side : source_color = vec3(0.55, 0.48, 0.95);
+        uniform vec3 ambient_bottom : source_color = vec3(0.95, 0.66, 0.45);
+        uniform float ambient_energy = 0.14;
+
+        vec3 toon_ambient(vec3 world_normal) {
+            float y = world_normal.y;
+            vec3 c = y > 0.0
+                ? mix(ambient_side, ambient_top, smoothstep(0.1, 0.9, y))
+                : mix(ambient_side, ambient_bottom, smoothstep(0.0, 0.6, -y));
+            return c * ambient_energy;
+        }
+
+        uniform float rim : hint_range(0.0, 1.0) = 0.22;
+        uniform vec3 shadow_fill : source_color = vec3(0.34, 0.28, 0.72);
+        uniform vec3 rim_tint : source_color = vec3(0.80, 0.88, 1.00);
+        uniform float band_softness = 0.06;
+
+        void light() {
+            float ndl = dot(NORMAL, LIGHT);
+            // A crisp toon terminator, with a gentle gradient across the lit side so round shapes keep volume.
+            float lit = smoothstep(-band_softness, band_softness, ndl) * ATTENUATION;
+            float form = mix(0.6, 1.0, smoothstep(0.0, 0.9, ndl));
+            vec3 light_color = LIGHT_COLOR / PI;
+            DIFFUSE_LIGHT += light_color * lit * form;
+            // Shadow is a cool colour, not just less light.
+            DIFFUSE_LIGHT += light_color * shadow_fill * 0.38 * (1.0 - lit);
+
+            float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+            float rim_band = smoothstep(0.62, 0.72, 1.0 - ndv);
+            DIFFUSE_LIGHT += light_color * rim_tint * rim * rim_band * (0.35 + 0.65 * (1.0 - lit));
+
+            // Only glossy materials (paint, glass) get a highlight; on matte ones it would just wash out.
+            float gloss = clamp((0.55 - ROUGHNESS) / 0.55, 0.0, 1.0);
+            if (gloss > 0.01) {
+                vec3 h = normalize(LIGHT + VIEW);
+                float shine = pow(clamp(dot(NORMAL, h), 0.0, 1.0), exp2(gloss * 6.0 + 4.0));
+                SPECULAR_LIGHT += light_color * smoothstep(0.45, 0.55, shine) * gloss * 0.6 * ATTENUATION;
+            }
+        }
+        """;
+
+    private const string ToonShaderCode = """
+        shader_type spatial;
+        """ + LightCode + """
+
+        uniform vec4 albedo : source_color = vec4(1.0);
+        uniform float roughness : hint_range(0.0, 1.0) = 0.75;
+        uniform bool use_vertex_color = false;
+        // Surfaces darken and cool towards the floor: cheap ambient occlusion that grounds objects.
+        uniform vec3 ground_tint : source_color = vec3(0.62, 0.56, 0.80);
+        uniform float ground_height = 1.1;
+
+        varying float world_y;
+
+        void vertex() {
+            world_y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
+        }
+
+        void fragment() {
+            vec3 c = albedo.rgb;
+            if (use_vertex_color) c *= COLOR.rgb;
+            vec3 world_normal = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+            // Flat ground pieces (rug, road) are not occluded, only sides and undersides near the floor.
+            float side = 1.0 - smoothstep(0.6, 0.9, world_normal.y);
+            float low = 1.0 - smoothstep(0.0, ground_height, world_y);
+            c *= mix(vec3(1.0), ground_tint, low * low * side);
+            ALBEDO = c;
+            ROUGHNESS = roughness;
+            EMISSION = c * toon_ambient(world_normal);
         }
         """;
 }

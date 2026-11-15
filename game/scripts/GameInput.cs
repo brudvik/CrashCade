@@ -18,31 +18,57 @@ public static class GameInput
     public const string ToggleMusic = "toggle_music";
     public const string ToggleFps = "toggle_fps";
 
+    /// <summary>Actions the player can put on other keys in the settings, with their (Norwegian) labels.</summary>
+    public static readonly (string Action, string Label)[] Rebindable =
+    [
+        (Accelerate, "Gass"),
+        (Brake, "Brems / rygg"),
+        (SteerLeft, "Styr venstre"),
+        (SteerRight, "Styr høyre"),
+        (Drift, "Drift"),
+        (UseItem, "Bruk gave"),
+        (ResetCar, "Tilbake på banen"),
+    ];
+
+    private static readonly Dictionary<string, Key[]> DefaultKeys = new()
+    {
+        [Accelerate] = [Key.W, Key.Up],
+        [Brake] = [Key.S, Key.Down],
+        [SteerLeft] = [Key.A, Key.Left],
+        [SteerRight] = [Key.D, Key.Right],
+        [Drift] = [Key.Space, Key.Shift],
+        [UseItem] = [Key.E, Key.Ctrl],
+        [ResetCar] = [Key.R],
+    };
+
+    /// <summary>Changes whenever a key binding changes, so on-screen key hints know to refresh.</summary>
+    public static int Version { get; private set; }
+
     public static void RegisterActions()
     {
-        Add(Accelerate, 0.1f, Key.W, Key.Up);
+        Add(Accelerate, 0.1f, DefaultKeys[Accelerate]);
         AddJoyButton(Accelerate, JoyButton.A);
         AddJoyAxis(Accelerate, JoyAxis.TriggerRight, 1f);
 
-        Add(Brake, 0.1f, Key.S, Key.Down);
+        Add(Brake, 0.1f, DefaultKeys[Brake]);
         AddJoyButton(Brake, JoyButton.B);
         AddJoyAxis(Brake, JoyAxis.TriggerLeft, 1f);
 
-        Add(SteerLeft, 0.2f, Key.A, Key.Left);
+        Add(SteerLeft, 0.2f, DefaultKeys[SteerLeft]);
         AddJoyAxis(SteerLeft, JoyAxis.LeftX, -1f);
         AddJoyButton(SteerLeft, JoyButton.DpadLeft);
 
-        Add(SteerRight, 0.2f, Key.D, Key.Right);
+        Add(SteerRight, 0.2f, DefaultKeys[SteerRight]);
         AddJoyAxis(SteerRight, JoyAxis.LeftX, 1f);
         AddJoyButton(SteerRight, JoyButton.DpadRight);
 
-        Add(Drift, 0.5f, Key.Space, Key.Shift);
+        Add(Drift, 0.5f, DefaultKeys[Drift]);
         AddJoyButton(Drift, JoyButton.RightShoulder);
 
-        Add(UseItem, 0.5f, Key.E, Key.Ctrl);
+        Add(UseItem, 0.5f, DefaultKeys[UseItem]);
         AddJoyButton(UseItem, JoyButton.X);
 
-        Add(ResetCar, 0.5f, Key.R);
+        Add(ResetCar, 0.5f, DefaultKeys[ResetCar]);
         AddJoyButton(ResetCar, JoyButton.Back);
 
         Add(ToggleTuning, 0.5f, Key.F1, Key.Tab);
@@ -52,6 +78,83 @@ public static class GameInput
 
         Add(Confirm, 0.5f, Key.Enter, Key.KpEnter);
         AddJoyButton(Confirm, JoyButton.Start);
+    }
+
+    /// <summary>The keyboard keys on an action, in order (gamepad bindings are left alone).</summary>
+    public static Key[] KeysFor(string action) =>
+        InputMap.ActionGetEvents(action).OfType<InputEventKey>().Select(e => e.PhysicalKeycode).ToArray();
+
+    /// <summary>
+    /// Puts <paramref name="key"/> in slot 0 (main) or 1 (alternative) of an action; <see cref="Key.None"/> clears
+    /// the slot. A key can only do one thing, so it is taken off any other action first.
+    /// </summary>
+    public static void SetKey(string action, int slot, Key key)
+    {
+        if (key != Key.None)
+        {
+            foreach ((string other, _) in Rebindable)
+            {
+                if (other != action && KeysFor(other).Contains(key)) SetKeys(other, KeysFor(other).Where(k => k != key));
+            }
+        }
+
+        List<Key> keys = KeysFor(action).Where(k => k != key).ToList();
+        if (slot < keys.Count) keys.RemoveAt(slot);
+        if (key != Key.None) keys.Insert(Math.Min(slot, keys.Count), key);
+        SetKeys(action, keys);
+    }
+
+    public static void ResetKeys()
+    {
+        foreach ((string action, _) in Rebindable) SetKeys(action, DefaultKeys[action]);
+    }
+
+    /// <summary>The keyboard bindings, for saving: action → physical key codes.</summary>
+    public static Dictionary<string, long[]> ExportKeys() =>
+        Rebindable.ToDictionary(r => r.Action, r => KeysFor(r.Action).Select(k => (long)k).ToArray());
+
+    /// <summary>Restores saved bindings; actions missing from <paramref name="saved"/> keep their defaults.</summary>
+    public static void ImportKeys(Dictionary<string, long[]>? saved)
+    {
+        if (saved == null) return;
+        foreach ((string action, _) in Rebindable)
+        {
+            if (saved.TryGetValue(action, out long[]? codes)) SetKeys(action, codes.Select(c => (Key)c));
+        }
+    }
+
+    /// <summary>"W/↑" for an action, for key hints on screen.</summary>
+    public static string Describe(string action)
+    {
+        Key[] keys = KeysFor(action);
+        return keys.Length == 0 ? "–" : string.Join("/", keys.Select(KeyName));
+    }
+
+    public static string KeyName(Key key) => key switch
+    {
+        Key.None => "",
+        Key.Up => "↑",
+        Key.Down => "↓",
+        Key.Left => "←",
+        Key.Right => "→",
+        Key.Space => Loc.English ? "Space" : "Mellomrom",
+        Key.Ctrl => "Ctrl",
+        _ => OS.GetKeycodeString(key),
+    };
+
+    private static void SetKeys(string action, IEnumerable<Key> keys)
+    {
+        foreach (InputEvent e in InputMap.ActionGetEvents(action))
+        {
+            if (e is InputEventKey) InputMap.ActionEraseEvent(action, e);
+        }
+
+        foreach (Key key in keys.Where(k => k != Key.None).Distinct().Take(2))
+        {
+            InputMap.ActionAddEvent(action, new InputEventKey { PhysicalKeycode = key });
+        }
+
+        Version++;
     }
 
     public static CarInput Read() => new(

@@ -19,26 +19,38 @@ public sealed class RaceSettings
 
 public sealed record RaceStanding(int Position, RaceCar Car, float? FinishTime, int LapsCompleted);
 
-/// <summary>A fun title handed out after the race.</summary>
-public sealed record RaceAward(string Title, string Detail, RaceCar Car);
+public enum AwardKind
+{
+    /// <summary>Spun the most cars ("Dultekongen").</summary>
+    BumpKing,
+
+    /// <summary>Was spun the most ("Uheldigste sjåfør").</summary>
+    Unluckiest,
+
+    /// <summary>Most head-ons ("Kamikaze").</summary>
+    Kamikaze,
+}
+
+/// <summary>A fun title handed out after the race. The game turns it into text in the player's language.</summary>
+public sealed record RaceAward(AwardKind Kind, int Count, RaceCar Car);
 
 public static class RaceAwards
 {
-    /// <summary>"Dultekongen", "Uheldigste sjåfør" and "Kamikaze", for whoever earned them (if anyone did).</summary>
+    /// <summary>The awards for whoever earned them (if anyone did).</summary>
     public static IReadOnlyList<RaceAward> Compute(IEnumerable<RaceCar> cars)
     {
         List<RaceCar> list = cars.ToList();
         var awards = new List<RaceAward>();
-        Add(list, c => c.SpinsCaused, "Dultekongen", n => n == 1 ? "spant 1 bil" : $"spant {n} biler", awards);
-        Add(list, c => c.TimesSpun, "Uheldigste sjåfør", n => n == 1 ? "spant rundt 1 gang" : $"spant rundt {n} ganger", awards);
-        Add(list, c => c.HeadOns, "Kamikaze", n => n == 1 ? "1 front mot front" : $"{n} front mot front", awards);
+        Add(list, c => c.SpinsCaused, AwardKind.BumpKing, awards);
+        Add(list, c => c.TimesSpun, AwardKind.Unluckiest, awards);
+        Add(list, c => c.HeadOns, AwardKind.Kamikaze, awards);
         return awards;
     }
 
-    private static void Add(List<RaceCar> cars, Func<RaceCar, int> count, string title, Func<int, string> detail, List<RaceAward> awards)
+    private static void Add(List<RaceCar> cars, Func<RaceCar, int> count, AwardKind kind, List<RaceAward> awards)
     {
         RaceCar? best = cars.OrderByDescending(count).ThenBy(c => c.Id).FirstOrDefault();
-        if (best != null && count(best) > 0) awards.Add(new RaceAward(title, detail(count(best)), best));
+        if (best != null && count(best) > 0) awards.Add(new RaceAward(kind, count(best), best));
     }
 }
 
@@ -78,9 +90,10 @@ public sealed class Race : IRaceView
 {
     private readonly List<RaceCar> _finishOrder = [];
 
-    public Race(Track track, RaceSettings? settings = null)
+    /// <param name="seed">Decides the train and ball schedule; on a network every player gets it from the host.</param>
+    public Race(Track track, RaceSettings? settings = null, int seed = 0)
     {
-        World = new World(track);
+        World = new World(track, seed);
         Settings = settings ?? new RaceSettings();
     }
 
@@ -119,9 +132,10 @@ public sealed class Race : IRaceView
         foreach (RaceCar car in World.Cars)
         {
             if (Phase == RacePhase.Countdown) car.Input = default;
-            else if (car.Finished) car.Input = AutoPilot.Drive(car.State, World.Track, car.TrackHint, car.Bot with { Throttle = 0.75f });
+            else if (car.Finished) car.Input = AutoPilot.Drive(car, World, cruise: true);
         }
 
+        World.HazardTime = Phase == RacePhase.Racing ? RaceTime : -1f;
         World.Step();
         foreach (HitRecord hit in World.Hits) RecordHit(hit);
         PhaseTime += World.TickDelta;

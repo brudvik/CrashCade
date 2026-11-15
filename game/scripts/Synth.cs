@@ -125,6 +125,44 @@ public static class Synth
 
     public static float[] Click() => Render(0.04f, t => Square(1800f * t) * 0.25f * (1f - t / 0.04f));
 
+    /// <summary>One strike of a level-crossing bell.</summary>
+    public static float[] Bell() => Render(0.35f, t =>
+        (Sine(1046.5f * t) * 0.4f + Sine(2349f * t) * 0.18f + Sine(3520f * t) * 0.08f) * MathF.Exp(-t * 11f));
+
+    /// <summary>A toy train's two-tone toot.</summary>
+    public static float[] Horn() => Render(0.9f, t =>
+    {
+        float env = Envelope(t, 0.03f, 0.75f, 0.9f);
+        float chord = Square(392f * t) * 0.18f + Square(494f * t) * 0.14f + Saw(196f * t) * 0.12f;
+        return chord * env * (1f + 0.08f * MathF.Sin(t * 30f));
+    });
+
+    /// <summary>Marbles spilling onto the floor: a burst of small clicks.</summary>
+    public static float[] Rattle()
+    {
+        var rng = new Random(5);
+        var clicks = new List<(float Time, float Freq)>();
+        for (int i = 0; i < 22; i++) clicks.Add((rng.NextSingle() * 0.5f * rng.NextSingle(), 2200f + rng.NextSingle() * 2600f));
+        return Render(0.6f, t =>
+        {
+            float sum = 0f;
+            foreach ((float start, float freq) in clicks)
+            {
+                float dt = t - start;
+                if (dt >= 0f && dt < 0.03f) sum += Sine(freq * dt) * MathF.Exp(-dt * 160f);
+            }
+
+            return sum * 0.35f;
+        });
+    }
+
+    /// <summary>A bright rising arpeggio for picking up a gift.</summary>
+    public static float[] Pickup() => Render(0.35f, t =>
+    {
+        float f = t < 0.08f ? 784f : t < 0.16f ? 988f : 1318.5f;
+        return (Square(f * t) * 0.12f + Sine(f * 2f * t) * 0.12f) * Envelope(t, 0.005f, 0.2f, 0.35f);
+    });
+
     public static float[] Ding() => Render(0.6f, t =>
         (Sine(1318.5f * t) * 0.35f + Sine(1975.5f * t) * 0.15f) * MathF.Exp(-t * 6f));
 

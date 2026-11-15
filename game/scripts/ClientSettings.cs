@@ -3,13 +3,37 @@ using Godot;
 
 namespace CrashCade.Game;
 
-/// <summary>Remembers the player's name and the last address they joined.</summary>
+/// <summary>The player's own settings: name, last address, language, sound, display and keys. Saved as JSON in user://.</summary>
 public sealed class ClientSettings
 {
     private static readonly string FilePath = ProjectSettings.GlobalizePath("user://client.json");
 
     public string Name { get; set; } = "";
     public string Address { get; set; } = "127.0.0.1";
+
+    /// <summary>"no" or "en".</summary>
+    public string Language { get; set; } = "no";
+
+    public float MasterVolume { get; set; } = 1f;
+    public float MusicVolume { get; set; } = 0.8f;
+    public float SfxVolume { get; set; } = 1f;
+    public bool MusicOn { get; set; } = true;
+
+    public bool Fullscreen { get; set; }
+    public string Resolution { get; set; } = "1600x900";
+    public bool VSync { get; set; } = true;
+    public bool ShowFps { get; set; }
+    public bool CameraShake { get; set; } = true;
+
+    /// <summary>The player's own names for the bots, by bot index; null or empty = the default in the current language.</summary>
+    public string?[]? BotNames { get; set; }
+
+    /// <summary>The player's name for bot <paramref name="index"/>, or null.</summary>
+    public string? BotName(int index) =>
+        BotNames != null && index < BotNames.Length && !string.IsNullOrWhiteSpace(BotNames[index]) ? BotNames[index]!.Trim() : null;
+
+    /// <summary>Keyboard bindings (action → physical key codes); null = defaults.</summary>
+    public Dictionary<string, long[]>? Keys { get; set; }
 
     public static ClientSettings Load()
     {

@@ -8,12 +8,35 @@ namespace CrashCade.Sim;
 /// </summary>
 public static class CarPhysics
 {
-    public static void Step(ref CarState s, in CarInput input, CarParams p, float dt)
+    /// <param name="speedFactor">Catch-up multiplier on top speed and acceleration (1 = none).</param>
+    public static void Step(ref CarState s, in CarInput input, CarParams p, float dt, float speedFactor = 1f)
     {
         float steer = Math.Clamp(input.Steer, -1f, 1f);
         float throttle = Math.Clamp(input.Throttle, 0f, 1f);
         float brake = Math.Clamp(input.Brake, 0f, 1f);
         bool driftButton = input.Drift;
+
+        // In the air: the wheels can't push, brake or start a drift, and steering is weak.
+        bool airborne = s.Airborne;
+        if (airborne)
+        {
+            s.VerticalSpeed -= p.Gravity * dt;
+            s.Height += s.VerticalSpeed * dt;
+            if (s.Height <= 0f)
+            {
+                s.Height = 0f;
+                s.VerticalSpeed = 0f;
+                s.Events |= CarEvents.Landed;
+                airborne = false;
+            }
+            else
+            {
+                steer *= p.AirSteer;
+                throttle = 0f;
+                brake = 0f;
+                if (!s.Drifting) driftButton = false;
+            }
+        }
 
         // Knock timers. A spin takes the controls away for a moment, then protects the car briefly.
         s.ProtectedTime = MathF.Max(0f, s.ProtectedTime - dt);
@@ -43,17 +66,18 @@ public static class CarPhysics
         UpdateDrift(ref s, p, steer, brake, driftButton, vF, dt);
 
         // Longitudinal speed.
-        float maxSpeed = p.MaxSpeed + (s.BoostTime > 0f ? p.BoostExtraSpeed : 0f);
+        float maxSpeed = p.MaxSpeed * speedFactor + (s.BoostTime > 0f ? p.BoostExtraSpeed : 0f);
+        float acceleration = p.Acceleration * speedFactor;
         if (s.Drifting)
         {
-            vF += throttle * p.Acceleration * dt;
+            vF += throttle * acceleration * dt;
             vF -= p.DriftDeceleration * dt;
         }
         else if (vF >= 0f)
         {
             if (throttle > 0f && vF < maxSpeed)
             {
-                vF += throttle * p.Acceleration * AccelerationCurve(vF / maxSpeed) * dt;
+                vF += throttle * acceleration * AccelerationCurve(vF / maxSpeed) * dt;
             }
 
             if (brake > 0f)
@@ -73,7 +97,7 @@ public static class CarPhysics
             vF += p.BoostAcceleration * dt;
             s.BoostTime = MathF.Max(0f, s.BoostTime - dt);
         }
-        else if (throttle <= 0f && brake <= 0f)
+        else if (throttle <= 0f && brake <= 0f && !airborne)
         {
             vF -= vF * MathF.Min(1f, p.RollingDrag * dt);
         }
@@ -96,7 +120,8 @@ public static class CarPhysics
         s.SpinRate *= MathF.Exp(-(spinning ? 1.2f : 6f) * dt);
 
         // Grip: bleed off sideways velocity. Recomposed on the old axes, so the slide emerges next tick.
-        float grip = spinning ? p.SpinGrip
+        float grip = airborne ? p.Grip * 0.1f
+            : spinning ? p.SpinGrip
             : s.Drifting ? p.DriftGrip
             : s.SkidTime > 0f ? MathF.Min(p.Grip, p.DriftGrip * 1.2f)
             : p.Grip;
@@ -121,7 +146,10 @@ public static class CarPhysics
         s.SpinTime = 0f;
         s.SpinRate = 0f;
         s.SkidTime = 0f;
+        s.Height = 0f;
+        s.VerticalSpeed = 0f;
         s.TrackDistance = q.Distance;
+        s.Lateral = 0f;
     }
 
     public static float WrapAngle(float angle)

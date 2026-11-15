@@ -50,6 +50,9 @@ public sealed class RaceClient : IRaceSession
         _transport.Received += OnReceived;
     }
 
+    /// <summary>Names for bots the host didn't name, by bot index (the game's language or the player's own names).</summary>
+    public Func<int, string?>? BotNames { get; set; }
+
     public ClientStatus Status { get; private set; } = ClientStatus.Connecting;
     public string? DisconnectReason { get; private set; }
     public byte PlayerId { get; private set; }
@@ -62,22 +65,12 @@ public sealed class RaceClient : IRaceSession
 
     // IRaceSession
     public Track? Track => _world?.Track;
+    public World? World => _world;
     public IRaceView? View => _world != null ? _view : null;
     public IReadOnlyList<RaceCar> Cars => _world?.Cars ?? (IReadOnlyList<RaceCar>)[];
     public RaceCar? LocalCar => _local;
     public CarParams? LocalParams => _local?.Params;
     public int RaceGeneration => _raceId;
-
-    public string RematchHint
-    {
-        get
-        {
-            int ready = Players.Count(p => p.Ready);
-            return LocalReady
-                ? $"Du er klar. Venter på de andre ({ready}/{Players.Count})"
-                : $"Enter / Start: klar for omkamp ({ready}/{Players.Count} klare)";
-        }
-    }
 
     public int ColorIndexOf(RaceCar car) => car.Id < _carColors.Length ? _carColors[car.Id] : car.Id;
 
@@ -121,12 +114,21 @@ public sealed class RaceClient : IRaceSession
 
         RacePhase phase = _view.Phase;
         if (phase == RacePhase.Countdown) localInput = default;
-        else if (_local.Finished) localInput = AutoPilot.Drive(_local.State, _world.Track, _local.TrackHint, _local.Bot with { Throttle = 0.75f });
+        else if (_local.Finished) localInput = AutoPilot.Drive(_local, _world, cruise: true);
 
         if (resetCar && phase == RacePhase.Racing && !_local.Finished) _world.ResetCar(_local);
 
         _local.Input = localInput;
+        _world.HazardTime = phase == RacePhase.Racing ? _view.RaceTime : -1f;
         _world.Step();
+
+        foreach (MarblePatch drop in _world.NewDrops)
+        {
+            ByteWriter dropMessage = _writer.Begin(MessageType.ItemDrop);
+            dropMessage.WriteInt(_raceId);
+            dropMessage.WriteMarblePatch(drop, _local.Params.MarbleLifetime);
+            _transport.Send(dropMessage.Buffer, dropMessage.Length, Delivery.Reliable);
+        }
 
         // We hit someone: their game applies the knock, via the host (which also counts it).
         foreach (HitEffect hit in _world.OutgoingHits)
@@ -184,6 +186,9 @@ public sealed class RaceClient : IRaceSession
                 case MessageType.HitOn:
                     ReadHit(r);
                     break;
+                case MessageType.ItemDrop:
+                    ReadDrop(r);
+                    break;
             }
         }
         catch (InvalidDataException)
@@ -210,19 +215,23 @@ public sealed class RaceClient : IRaceSession
     private void ReadRaceStart(ByteReader r)
     {
         int raceId = r.ReadInt();
+        int seed = r.ReadInt();
         int laps = r.ReadByte();
         float countdown = r.ReadFloat();
         CarParams parameters = r.ReadCarParams();
         int count = r.ReadByte();
 
-        var world = new World(TrackLayouts.Toybox());
+        var world = new World(TrackLayouts.Toybox(), seed);
         var colors = new byte[count];
         RaceCar? local = null;
+        int bots = 0;
         for (int i = 0; i < count; i++)
         {
             string name = r.ReadString();
             colors[i] = r.ReadByte();
             byte owner = r.ReadByte();
+            if (owner == 0 && name.Length == 0) name = BotRoster.NameOf(bots, BotNames);
+            if (owner == 0) bots++;
 
             RaceCar car = world.AddCar(parameters);
             car.Name = name;
@@ -241,6 +250,15 @@ public sealed class RaceClient : IRaceSession
         _buffers.Clear();
         _haveServerTick = false;
         _view.Reset(world.Cars, laps, countdown, _clientTicks);
+    }
+
+    /// <summary>Someone else dropped marbles.</summary>
+    private void ReadDrop(ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        (int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime) = r.ReadMarblePatch();
+        if (raceId != _raceId || _world == null || owner == _local?.Id) return;
+        _world.AddPatch(id, owner, position, radius, lifetime);
     }
 
     /// <summary>Someone hit our car: feel it.</summary>
