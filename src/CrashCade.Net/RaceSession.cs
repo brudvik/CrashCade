@@ -47,6 +47,7 @@ public sealed class OfflineSession : IRaceSession
     private readonly BotDifficulty _difficulty;
     private readonly CarLook _look;
     private readonly int? _fixedSeed;
+    private readonly int _bots;
     private TrackSelection _tracks;
     private Race _race;
     private bool _recorded;
@@ -54,9 +55,11 @@ public sealed class OfflineSession : IRaceSession
     /// <param name="seed">Train and ball schedule; random if null.</param>
     /// <param name="botNames">Name for each bot by index (null or empty: the fallback name).</param>
     /// <param name="tracks">Which track to drive; with <see cref="TrackSource.Random"/> a new one every race.</param>
+    /// <param name="bots">How many bots to race against: 0 (drive alone) to <see cref="MaxBots"/>.</param>
     public OfflineSession(string playerName, CarParams parameters, int laps = 3, int? seed = null, Func<int, string?>? botNames = null,
-        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1, TrackSelection? tracks = null, CarLook look = default)
+        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1, TrackSelection? tracks = null, CarLook look = default, int bots = 3)
     {
+        _bots = Math.Clamp(bots, 0, MaxBots);
         _series = new Championship(seriesLength);
         _laps = laps;
         _playerName = playerName;
@@ -79,7 +82,7 @@ public sealed class OfflineSession : IRaceSession
         LocalCar = _race.AddCar(_playerName, LocalParams);
         LocalCar.Look = _look;
         var freeColors = new Queue<byte>(Enumerable.Range(0, CarLook.ColorCount).Select(c => (byte)c).Where(c => c != _look.Color));
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < _bots; i++)
         {
             RaceCar bot = _race.AddCar(BotRoster.NameOf(i, _botNames), LocalParams, isBot: true, BotRoster.Profiles[i], BotSkill.For(_difficulty));
             bot.Look = new CarLook(freeColors.Dequeue(), CarLook.BotHat(i));
@@ -87,6 +90,9 @@ public sealed class OfflineSession : IRaceSession
 
         RaceGeneration++;
     }
+
+    /// <summary>The most bots offline: one of each in the roster (and a free colour for each).</summary>
+    public static int MaxBots => Math.Min(BotRoster.Count, CarLook.ColorCount - 1);
 
     /// <summary>The track the next race will be driven on.</summary>
     public TrackCode NextTrack => _tracks.Next;
@@ -128,12 +134,14 @@ public sealed class OfflineSession : IRaceSession
     public void RequestRematch()
     {
         if (_race.Phase != RacePhase.Finished) return;
+        int rottenEgg = Race.RottenEggFor(_race.Standings())?.Id ?? -1;
         if (_series.Over) _series.Restart(_series.Length);
         if (_tracks.Source == TrackSource.Random) NewRace();
         else _race.Restart();
         _recorded = false;
         foreach (RaceCar car in _race.Cars)
         {
+            car.RottenEgg = car.Id == rottenEgg;
             car.JokerAllowed = _series.JokerAllowed(car.Id);
             car.JokerCooldown = _series.JokerCooldown(car.Id);
             car.SeriesTotal = _series.TotalOf(car.Id);

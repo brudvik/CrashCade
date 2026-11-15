@@ -128,6 +128,7 @@ public partial class TrackProps
     /// <summary>Butter (pale, glossy) or syrup (amber) smeared over a patch of road as overlapping blobs.</summary>
     private Node3D Smear(SurfacePatch patch)
     {
+        if (patch.Kind == SurfaceKind.Grater) return Grater(patch);
         var root = new Node3D { Name = patch.Kind.ToString() };
         bool butter = patch.Kind == SurfaceKind.Butter;
         var material = Toon.Material(butter ? new Color(1f, 0.9f, 0.45f) : new Color(0.62f, 0.3f, 0.08f), butter ? 0.35f : 0.1f);
@@ -149,6 +150,51 @@ public partial class TrackProps
                 var glint = Mesh(new CylinderMesh { TopRadius = r * 0.25f, BottomRadius = r * 0.25f, Height = 0.02f }, shine, at + new Vector3(0.3f, 0.025f, 0.2f), rotation);
                 glint.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
                 root.AddChild(glint);
+            }
+        }
+
+        return root;
+    }
+
+    /// <summary>
+    /// A flat cheese grater lying on the road: a steel plate with a dark rim and rows of raised cutting ridges
+    /// across it, built in short pieces so it follows the road.
+    /// </summary>
+    private Node3D Grater(SurfacePatch patch)
+    {
+        var root = new Node3D { Name = "Grater" };
+        var steel = Toon.Material(new Color(0.78f, 0.8f, 0.84f), 0.25f);
+        var ridge = Toon.Material(new Color(0.93f, 0.94f, 0.96f), 0.15f);
+        var hole = Toon.Material(new Color(0.18f, 0.19f, 0.22f), 0.6f);
+        var rim = Toon.Material(new Color(0.35f, 0.36f, 0.4f), 0.4f);
+        const float step = 0.8f;
+        int pieces = Math.Max(1, (int)MathF.Round(patch.Length / step));
+        float length = patch.Length / pieces;
+        float width = patch.Width;
+        for (int i = 0; i < pieces; i++)
+        {
+            float d = patch.Distance + (i + 0.5f) * length;
+            (Vector3 at, float yaw) = Frame(d, patch.CenterLateral, 0.05f);
+            var piece = new Node3D { Position = at, Rotation = new Vector3(0, yaw, 0) };
+            root.AddChild(piece);
+            piece.AddChild(Mesh(new BoxMesh { Size = new Vector3(length + 0.03f, 0.1f, width) }, steel, Vector3.Zero));
+            // A cutting ridge with its dark hole behind it, staggered every other row like a real grater.
+            float shift = i % 2 == 0 ? 0f : 0.45f;
+            for (float z = -width / 2f + 0.6f + shift; z < width / 2f - 0.5f; z += 0.9f)
+            {
+                piece.AddChild(Mesh(new BoxMesh { Size = new Vector3(0.22f, 0.06f, 0.55f) }, ridge, new Vector3(-0.1f, 0.08f, z)));
+                piece.AddChild(Mesh(new BoxMesh { Size = new Vector3(0.2f, 0.012f, 0.55f) }, hole, new Vector3(0.12f, 0.055f, z)));
+            }
+
+            foreach (float side in new[] { -1f, 1f })
+            {
+                piece.AddChild(Mesh(new BoxMesh { Size = new Vector3(length + 0.03f, 0.16f, 0.25f) }, rim, new Vector3(0, 0.03f, side * (width / 2f - 0.12f))));
+            }
+
+            if (i == 0 || i == pieces - 1)
+            {
+                float end = (i == 0 ? -1f : 1f) * (length / 2f - 0.12f);
+                piece.AddChild(Mesh(new BoxMesh { Size = new Vector3(0.25f, 0.16f, width) }, rim, new Vector3(end, 0.03f, 0)));
             }
         }
 
@@ -211,7 +257,7 @@ public partial class TrackProps
         }
         """;
 
-    private const string OrangeShader = """
+    private const string EggShader = """
         shader_type spatial;
         """ + Toon.LightCode + """
 
@@ -220,13 +266,12 @@ public partial class TrackProps
         }
 
         void fragment() {
-            vec3 c = vec3(1.0, 0.55, 0.1);
-            // Little pores in the peel, and a green stalk at one pole so you can see it roll.
-            vec2 cell = floor(UV * vec2(60.0, 30.0));
-            if (hash(cell) > 0.8) c *= 0.85;
-            if (UV.y < 0.06) c = vec3(0.3, 0.6, 0.2);
+            vec3 c = vec3(0.98, 0.9, 0.78);
+            // A few brown speckles on the shell, so you can see it roll.
+            vec2 cell = floor(UV * vec2(40.0, 20.0));
+            if (hash(cell) > 0.93) c *= vec3(0.75, 0.62, 0.5);
             ALBEDO = c;
-            ROUGHNESS = 0.5;
+            ROUGHNESS = 0.4;
             EMISSION = c * toon_ambient((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
         }
         """;

@@ -66,17 +66,20 @@ public partial class HowToPlay : CanvasLayer
             Loc.T("BALL: ruller fram og treffer bilen foran"),
             Loc.T("BOBLE: tåler ett smell"),
             Loc.T("FJÆR: hopp over biler"),
-            Loc.T("TURBO: full fart!   JOKER: dobbelt poeng"));
+            Loc.T("TURBO: full fart!   JOKER: dobbelt poeng"),
+            Loc.T("FALSK GAVE: slipp den bak deg. Den som kjører på, spinner!"));
         Section(right, "Banen", new Color(1f, 0.8f, 0.3f),
             Loc.T("Gule piler gir fart"),
             Loc.T("Boka er en hoppbakke"),
             Loc.T("Blinker lysene? Vent på toget!"),
             Loc.T("Pass deg for ballen!"),
             Loc.T("Kjøkkenet: hold deg på linjalen over spagettien!"),
-            Loc.T("Smør er glatt, sirup er klissete"));
+            Loc.T("Smør er glatt, sirup og rivjern bremser"),
+            Loc.T("Egget på kjøkkenet knuses: pass deg for plommen!"));
         Section(left, "Poeng", new Color(0.6f, 1f, 0.45f),
             Loc.T("Du får poeng for plassen din, for hopp, gaver og for å dulte andre."),
-            Loc.T("Ligger du bak, får du hjelp til å ta igjen de andre."));
+            Loc.T("Ligger du bak, får du hjelp til å ta igjen de andre."),
+            Loc.T("Kom du sist, kjører du med det råtne egget neste løp."));
 
         _go = new Button { Text = Loc.T(beforeRace ? "Kjør!" : "Lukk (Esc)"), CustomMinimumSize = new Vector2(260, 50), SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
         _go.Pressed += () =>

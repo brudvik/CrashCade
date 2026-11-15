@@ -21,6 +21,7 @@ public partial class Main : Node3D
     private SettingsPanel? _settingsPanel;
     private PauseMenu? _pauseMenu;
     private HowToPlay? _howTo;
+    private TrophyPanel? _trophyPanel;
     private bool _menuWasVisible;
     private bool _lobbyWasVisible;
     private bool _pauseOpenedForTest;
@@ -49,6 +50,10 @@ public partial class Main : Node3D
     private int _lastCountdownNumber = -1;
     private RacePhase _lastPhase = RacePhase.Finished;
     private int _lastLaps;
+    private float _graterRattle;
+
+    /// <summary>The race phase the stats last saw, so each race is counted once.</summary>
+    private RacePhase? _statsPhase;
     private FollowCamera _camera = null!;
     private Hud _hud = null!;
     private TuningPanel _tuning = null!;
@@ -157,10 +162,11 @@ public partial class Main : Node3D
         ApplySettings();
         _menu.FocusDefault();
         if (int.TryParse(ArgValue("--settings-tab"), out int settingsTab)) OpenSettings(settingsTab);
-        bool skipIntro = HasArg("--no-intro") || HasArg("--howto") || HasArg("--offline") || HasArg("--host") || HasArg("--autopilot") || ArgValue("--join") != null
+        bool skipIntro = HasArg("--no-intro") || HasArg("--howto") || HasArg("--trophies") || HasArg("--offline") || HasArg("--host") || HasArg("--autopilot") || ArgValue("--join") != null
             || ArgValue("--settings-tab") != null || DisplayServer.GetName() == "headless";
         if (!skipIntro) AddChild(new LogoIntro { Name = "Intro" });
         if (HasArg("--howto")) OpenHowTo(beforeRace: false, then: null);
+        if (HasArg("--trophies")) OpenTrophies();
 
         Effects.Disabled = HasArg("--no-fx");
         if (HasArg("--no-skids")) skids.ProcessMode = ProcessModeEnum.Disabled;
@@ -206,6 +212,7 @@ public partial class Main : Node3D
         GiveTestGifts();
         _session.Tick(input, Input.IsActionJustPressed(GameInput.ResetCar));
         ReactToCarEvents();
+        TrackProgress();
         RunCrashTest();
 
         if (_client is { Status: ClientStatus.Disconnected } client)
@@ -225,6 +232,20 @@ public partial class Main : Node3D
             CarEvents events = local.State.Events;
             if ((events & (CarEvents.WallHit | CarEvents.CarHit | CarEvents.HazardHit)) != 0 && local.State.ImpactSpeed > 4f) _camera.AddShake(local.State.ImpactSpeed / 25f);
             if ((events & (CarEvents.Spun | CarEvents.HeadOnCrash | CarEvents.WallSlam)) != 0) _camera.AddShake(0.8f);
+            if ((events & CarEvents.Grater) != 0 && local.State.Velocity.Length() > 3f)
+            {
+                _camera.AddShake(0.025f);
+                _graterRattle -= (float)GetPhysicsProcessDeltaTime();
+                if (_graterRattle <= 0f)
+                {
+                    _audio.Marbles(local.State.Position.ToGodot());
+                    _graterRattle = 0.3f;
+                }
+            }
+            else
+            {
+                _graterRattle = 0f;
+            }
         }
     }
 
@@ -253,10 +274,10 @@ public partial class Main : Node3D
 
         bool inRace = _session?.LocalCar != null && _session.View != null;
         if (!inRace && _pauseMenu != null) ClosePause();
-        _menu.SetInteractive(_settingsPanel == null && _howTo == null);
+        _menu.SetInteractive(_settingsPanel == null && _howTo == null && _trophyPanel == null);
         _hud.SetInteractive(_pauseMenu == null && _settingsPanel == null);
         _menu.Visible = _session == null;
-        if (_menu.Visible && !_menuWasVisible && _settingsPanel == null && _howTo == null) _menu.FocusDefault();
+        if (_menu.Visible && !_menuWasVisible && _settingsPanel == null && _howTo == null && _trophyPanel == null) _menu.FocusDefault();
         _menuWasVisible = _menu.Visible;
         bool lobbyVisible = _session != null && !inRace;
         if (lobbyVisible && !_lobbyWasVisible) _lobby.FocusDefault();
@@ -296,6 +317,7 @@ public partial class Main : Node3D
         {
             ShowTrack(raceTrack);
             _hud.SetTrack(raceTrack);
+            _hud.TrackRecord = _settings.BestLaps.TryGetValue(raceTrack.Code.ToString(), out float record) ? record : null;
         }
 
         if (_visuals.Sync(session))
@@ -404,6 +426,13 @@ public partial class Main : Node3D
             _settings.CatchUp = level;
             _settings.Save();
         };
+        _menu.CarCountChanged += count =>
+        {
+            _settings.CarCount = count;
+            _settings.Save();
+        };
+        _menu.TrophiesRequested += OpenTrophies;
+        _menu.ShowProgress(_settings.Stats);
         _menu.LookChanged += look =>
         {
             _settings.CarColor = look.Color;
@@ -461,10 +490,30 @@ public partial class Main : Node3D
         _lobby.InviteRequested += () => _steamLobby?.InviteFriends();
     }
 
+    private void OpenTrophies()
+    {
+        if (_trophyPanel != null) return;
+        _trophyPanel = new TrophyPanel { Name = "Trophies" };
+        AddChild(_trophyPanel);
+        _trophyPanel.Setup(_settings.Stats);
+        _trophyPanel.Closed += CloseTrophies;
+    }
+
+    private void CloseTrophies()
+    {
+        _trophyPanel?.QueueFree();
+        _trophyPanel = null;
+        if (_session == null) _menu.FocusDefault();
+    }
+
     /// <summary>Esc / Start: close the topmost panel, or pause the race. Never quits from the main menu.</summary>
     private void Back()
     {
-        if (_howTo != null)
+        if (_trophyPanel != null)
+        {
+            CloseTrophies();
+        }
+        else if (_howTo != null)
         {
             CloseHowTo(start: false);
         }
@@ -619,6 +668,68 @@ public partial class Main : Node3D
         DisplayServer.WindowSetPosition(usable.Position + (usable.Size - size) / 2);
     }
 
+    /// <summary>
+    /// Counts what the player does for the trophies (falls, jumps, butter, eggs; places and wins when a race
+    /// ends; the rotten egg when a race starts) and keeps the best lap on each track. Runs every tick.
+    /// </summary>
+    private void TrackProgress()
+    {
+        if (_session?.LocalCar is not { } local || _session.View is not { } view || _session.Track is not { } track) return;
+        PlayerStats stats = _settings.Stats;
+        RacePhase phase = view.Phase;
+        bool changed = false;
+
+        if (phase == RacePhase.Countdown && _statsPhase is not RacePhase.Countdown && local.RottenEgg)
+        {
+            stats.RottenEggs++;
+            changed = true;
+        }
+
+        if (phase == RacePhase.Racing)
+        {
+            CarEvents e = local.State.Events;
+            if ((e & CarEvents.FellIn) != 0) stats.Falls++;
+            if ((e & CarEvents.Jumped) != 0) stats.Jumps++;
+            if ((e & CarEvents.Butter) != 0) stats.ButterSlides++;
+            if ((e & CarEvents.EggCracked) != 0) stats.CrackedEggs++;
+            changed |= (e & (CarEvents.FellIn | CarEvents.EggCracked)) != 0;
+            if ((e & CarEvents.LapCompleted) != 0 && local.LastLapTime is { } lap) KeepBestLap(track.Code, lap);
+        }
+
+        if (phase == RacePhase.Finished && _statsPhase is RacePhase.Racing)
+        {
+            IReadOnlyList<RaceCar> order = Race.ScoreOrder(view.Standings());
+            int place = 1 + order.ToList().IndexOf(local);
+            int cars = order.Count;
+            stats.Races++;
+            if (cars >= 2 && place == 1) stats.Wins++;
+            if (cars >= 2 && place <= 3 && place < cars) stats.Podiums++;
+            stats.SpinsCaused += local.SpinsCaused;
+            SeriesInfo series = _session.Series;
+            if (series.Over && series.Length > 1 && cars >= 2 && _session.Cars.OrderByDescending(c => c.SeriesTotal).First() == local) stats.Championships++;
+            changed = true;
+        }
+
+        _statsPhase = phase;
+        if (!changed) return;
+
+        List<Trophy> fresh = Trophies.TakeNew(stats);
+        if (fresh.Count > 0) _hud.AnnounceTrophies(fresh);
+        _settings.Save();
+        _menu.ShowProgress(stats);
+    }
+
+    /// <summary>A lap better than the player's best on this track becomes the new record (announced if there was one).</summary>
+    private void KeepBestLap(TrackCode code, float lap)
+    {
+        string key = code.ToString();
+        bool had = _settings.BestLaps.TryGetValue(key, out float best);
+        if (had && lap >= best) return;
+        _settings.BestLaps[key] = lap;
+        _settings.Save();
+        if (had) _hud.NewRecord(lap, best);
+    }
+
     /// <summary>Sounds and comic words for what happened to the cars this tick: gifts, items, the ball, marbles.</summary>
     private void ReactToCarEvents()
     {
@@ -676,12 +787,24 @@ public partial class Main : Node3D
             }
 
             if ((events & CarEvents.MarbleHit) != 0) _audio.Marbles(at);
+            if ((events & CarEvents.FakeBoxHit) != 0)
+            {
+                _audio.BallHit(at);
+                _effects.Confetti(at + new Vector3(0, 1f, 0), 20);
+                _effects.Word(at + new Vector3(0, 1.5f, 0), Loc.T("LURT!"), new Color(1f, 0.45f, 0.75f), 1.4f);
+            }
+
+            if ((events & CarEvents.EggCracked) != 0)
+            {
+                _audio.Splat(at);
+                _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("KNAS!"), new Color(1f, 0.8f, 0.2f), 1.4f);
+            }
             if ((events & CarEvents.BouncerHit) != 0)
             {
                 _audio.BallHit(at);
                 _effects.Word(at + new Vector3(0, 1.5f, 0), "BONK!", new Color(1f, 0.35f, 0.4f), 1.4f);
             }
-            if ((events & CarEvents.HazardHit) != 0 && car.State.ImpactSpeed > 5f && world.Ball is { } ball
+            if ((events & CarEvents.HazardHit) != 0 && (events & CarEvents.EggCracked) == 0 && car.State.ImpactSpeed > 5f && world.Ball is { } ball
                 && (car.State.Position - ball.Position).Length() < ball.Radius + car.Params.Radius + 0.5f)
             {
                 _audio.BallHit(at);
@@ -735,6 +858,13 @@ public partial class Main : Node3D
     /// <summary>Test aid (<c>--gift bubble|butter|bouncer|…</c>, offline): cars with an empty gift store get that gift now and then.</summary>
     private void GiveTestGifts()
     {
+        // Test aid (--rotten-egg, offline): the player and the first bot wear the rotten egg from the start.
+        if (HasArg("--rotten-egg") && _session is OfflineSession eggs)
+        {
+            eggs.LocalCar.RottenEgg = true;
+            if (eggs.Cars.Count > 1) eggs.Cars[1].RottenEgg = true;
+        }
+
         if (_session is not OfflineSession offline || offline.View.Phase != RacePhase.Racing) return;
         if (ArgValue("--gift") is not { } arg || !Enum.TryParse(arg, ignoreCase: true, out ItemKind kind) || kind == ItemKind.None) return;
         foreach (RaceCar car in offline.Cars)
@@ -845,7 +975,8 @@ public partial class Main : Node3D
         int laps = int.TryParse(ArgValue("--laps"), out int l) ? Math.Clamp(l, 1, 20) : 3;
         int? seed = int.TryParse(ArgValue("--seed"), out int s) ? s : null;
         ApplyCatchUp();
-        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength(), SelectedTracks(), _settings.Look);
+        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength(), SelectedTracks(), _settings.Look,
+            bots: CarCount() - 1);
         TrackStarted();
     }
 
@@ -884,7 +1015,7 @@ public partial class Main : Node3D
         }
 
         _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength(), Track = SelectedTracks(),
-            CatchUpLevel = (CatchUpLevel)Math.Clamp(_settings.CatchUp, 0, 2) });
+            CatchUpLevel = CatchUpPresets.From(_settings.CatchUp), BotFillTarget = CarCount() });
         _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName(), _settings.Look) { BotNames = BotName };
         _session = _client;
         _menu.SetStatus("");
@@ -1065,7 +1196,7 @@ public partial class Main : Node3D
     /// <summary>The chosen catch-up level goes into the car tuning, which the host sends to everyone.</summary>
     private void ApplyCatchUp()
     {
-        CatchUpPresets.Apply(_tuningParams, (CatchUpLevel)Math.Clamp(_settings.CatchUp, 0, 2));
+        CatchUpPresets.Apply(_tuningParams, CatchUpPresets.From(_settings.CatchUp));
         _tuning.RefreshSliders();
     }
 
@@ -1079,6 +1210,9 @@ public partial class Main : Node3D
     }
 
     private int SeriesLength() => _settings.SeriesLength is 1 or 3 or 5 ? _settings.SeriesLength : 3;
+
+    /// <summary>Cars in a race (the menu's "Biler"): offline the player and the bots, when hosting what bots fill up to.</summary>
+    private int CarCount() => Math.Clamp(_settings.CarCount, 1, Math.Min(Protocol.MaxPlayers, OfflineSession.MaxBots + 1));
 
     /// <summary>The menu's track choice (see <see cref="ClientSettings.Track"/>).</summary>
     private int TrackChoice() => Math.Clamp(_settings.Track, 0, MainMenu.CodeChoice);

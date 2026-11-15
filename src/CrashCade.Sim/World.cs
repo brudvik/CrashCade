@@ -92,6 +92,9 @@ public sealed class RaceCar
     /// <summary>Races left before this car can get the joker again (0 = allowed).</summary>
     public int JokerCooldown { get; set; }
 
+    /// <summary>Came last in the previous race: wears the rotten egg this race. Only for show.</summary>
+    public bool RottenEgg { get; set; }
+
     /// <summary>Puts the car at a standstill at the given spot and clears all lap and race progress.</summary>
     public void ResetTo(Track track, Vector2 position, float heading)
     {
@@ -206,7 +209,18 @@ public sealed class World
     public IReadOnlyList<ScoreEvent> ScoreEvents => _scoreEvents;
 
     public TrainState Train => HazardTime >= 0f ? Hazards.Train(HazardTime) : default;
-    public BallState? Ball => HazardTime >= 0f ? Hazards.Ball(HazardTime) : null;
+
+    /// <summary>The ball (the kitchen's egg) rolling across the road, unless it is an egg that has cracked.</summary>
+    public BallState? Ball => HazardTime >= 0f && Hazards.Ball(HazardTime) is { } ball && ball.Start != _crackedEgg ? ball : null;
+
+    /// <summary>The kitchen's ball is an egg: it cracks on the first car it hits and leaves its yolk on the road.</summary>
+    public bool EggBreaks => Track.Theme == TrackTheme.Kitchen;
+
+    /// <summary>When the egg that cracked set off (one ball from the schedule), or NaN.</summary>
+    private float _crackedEgg = float.NaN;
+
+    /// <summary>Whether this ball from the schedule is an egg that has already cracked.</summary>
+    public bool IsCracked(in BallState ball) => ball.Start == _crackedEgg;
 
     /// <summary>Whether a gift box is there to be picked up (it is gone for a moment after someone takes it).</summary>
     public bool BoxReady(int row, int index) => _boxReadyAt[row][index] <= Clock;
@@ -216,6 +230,9 @@ public sealed class World
     {
         if (_patches.Any(p => p.Id == id)) return;
         _patches.Add(new MarblePatch(id, ownerId, position, radius, Clock + lifetime, Clock + 1.5f, kind));
+
+        // Someone cracked the egg in their game: it is gone here too.
+        if (kind == DropKind.Yolk && Ball is { } egg && Vector2.Distance(egg.Position, position) < 10f) _crackedEgg = egg.Start;
     }
 
     /// <summary>Adds a ball thrown in someone else's game, from where it was thrown. Ignored if already known.</summary>
@@ -300,6 +317,7 @@ public sealed class World
         _patches.Clear();
         _inPatch.Clear();
         _balls.Clear();
+        _crackedEgg = float.NaN;
         foreach (float[] row in _boxReadyAt) Array.Clear(row);
     }
 
@@ -346,6 +364,7 @@ public sealed class World
                     ? Math.Clamp((lead - 25f) / (p.LeaderHeadwindLead - 25f), 0f, 1f) * p.LeaderHeadwindMax
                     : 0f;
 
+                car.State.Headwind = headwind;
                 car.State.BubbleTime = MathF.Max(0f, car.State.BubbleTime - TickDelta);
                 CarPhysics.Step(ref car.State, car.Input, p, TickDelta, car.Skill.SpeedScale * (1f + car.State.CatchUp - headwind));
                 TrackCollision.Resolve(ref car.State, p, Track, ref car.TrackHint);
@@ -353,7 +372,7 @@ public sealed class World
                 TrackHazards.Ramps(ref car.State, car.PreviousState.TrackDistance, p, Track);
                 TrackHazards.Surfaces(ref car.State, p, Track, TickDelta);
                 if (train.Phase == TrainPhase.Closed) TrackHazards.ClosedCrossing(ref car.State, p, Track);
-                if (ball is { } b) TrackHazards.HitByBall(ref car.State, p, b);
+                if (ball is { } b && TrackHazards.HitByBall(ref car.State, p, b) && EggBreaks && b.Start != _crackedEgg) CrackEgg(car, b);
                 UseItem(car);
                 FireBoost(car);
                 Slipstream(car);
@@ -519,6 +538,9 @@ public sealed class World
             case ItemKind.Butter:
                 Drop(car, DropKind.Butter, p.ButterRadius, p.ButterLifetime);
                 break;
+            case ItemKind.FakeBox:
+                Drop(car, DropKind.FakeBox, TrackFeatures.ItemBoxRadius, p.FakeBoxLifetime);
+                break;
             case ItemKind.Bubble:
                 s.BubbleTime = p.BubbleTime;
                 break;
@@ -553,11 +575,24 @@ public sealed class World
 
     private void Drop(RaceCar car, DropKind kind, float radius, float lifetime)
     {
+        float back = car.Params.Radius + radius * 0.7f + (kind == DropKind.FakeBox ? 0.8f : 0f);
+        AddOwnDrop(car, kind, car.State.Position - car.State.Forward * back, radius, lifetime);
+    }
+
+    private void AddOwnDrop(RaceCar car, DropKind kind, Vector2 position, float radius, float lifetime)
+    {
         int id = (car.Id << 16) | (++car.DropCount & 0xFFFF);
-        Vector2 behind = car.State.Position - car.State.Forward * (car.Params.Radius + radius * 0.7f);
-        var patch = new MarblePatch(id, car.Id, behind, radius, Clock + lifetime, Clock + 1.5f, kind);
+        var patch = new MarblePatch(id, car.Id, position, radius, Clock + lifetime, Clock + 1.5f, kind);
         _patches.Add(patch);
         _newDrops.Add(patch);
+    }
+
+    /// <summary>The car cracked the egg: it is gone, and its yolk lies on the road (sent to everyone like a drop).</summary>
+    private void CrackEgg(RaceCar car, BallState egg)
+    {
+        _crackedEgg = egg.Start;
+        car.State.Events |= CarEvents.EggCracked;
+        AddOwnDrop(car, DropKind.Yolk, egg.Position, car.Params.YolkRadius, car.Params.YolkLifetime);
     }
 
     /// <summary>
@@ -701,28 +736,48 @@ public sealed class World
         }
     }
 
-    /// <summary>Driving into marbles spins a car (once per patch, and not the one who just dropped them).</summary>
+    /// <summary>
+    /// Driving into marbles spins a car (once per patch, and not the one who just dropped them); butter and yolk
+    /// make it slide. A fake gift box bursts on the first car to touch it in every game (like a real box), but
+    /// only spins a car simulated here.
+    /// </summary>
     private void MarblePatches()
     {
         _patches.RemoveAll(p => p.ExpiresAt <= Clock);
         _inPatch.RemoveWhere(k => !_patches.Any(p => p.Id == k.Patch));
 
-        foreach (MarblePatch patch in _patches)
+        for (int i = _patches.Count - 1; i >= 0; i--)
         {
+            MarblePatch patch = _patches[i];
+            bool box = patch.Kind == DropKind.FakeBox;
             foreach (RaceCar car in _cars)
             {
                 var key = (patch.Id, car.Id);
-                float reach = patch.Radius + car.Params.Radius * 0.4f;
-                bool inside = car.State.Height < 0.4f && !car.State.Falling && Vector2.DistanceSquared(car.State.Position, patch.Position) < reach * reach;
+                float reach = patch.Radius + car.Params.Radius * (box ? 1f : 0.4f);
+                bool inside = car.State.Height < (box ? 1.5f : 0.4f) && !car.State.Falling && Vector2.DistanceSquared(car.State.Position, patch.Position) < reach * reach;
                 if (!inside)
                 {
                     _inPatch.Remove(key);
                     continue;
                 }
 
-                if (!_inPatch.Add(key) || !car.Simulated) continue;
+                if (!_inPatch.Add(key)) continue;
                 if (car.Id == patch.OwnerId && Clock < patch.SafeForOwnerUntil) continue;
-                if (patch.Kind == DropKind.Butter)
+                if (box)
+                {
+                    _patches.RemoveAt(i);
+                    if (car.Simulated)
+                    {
+                        bool wasBoxSpinning = car.State.SpinTime > 0f;
+                        TrackHazards.HitFakeBox(ref car.State, car.Params);
+                        if (!wasBoxSpinning && car.State.SpinTime > 0f) CreditSpin(patch.OwnerId, car);
+                    }
+
+                    break;
+                }
+
+                if (!car.Simulated) continue;
+                if (patch.Kind is DropKind.Butter or DropKind.Yolk)
                 {
                     TrackHazards.SlipOnButter(ref car.State, car.Params);
                     continue;
@@ -730,11 +785,14 @@ public sealed class World
 
                 bool wasSpinning = car.State.SpinTime > 0f;
                 TrackHazards.SlipOnMarbles(ref car.State, car.Params);
-                if (!wasSpinning && car.State.SpinTime > 0f && patch.OwnerId != car.Id && patch.OwnerId < _cars.Count)
-                {
-                    _scoreEvents.Add(new ScoreEvent(patch.OwnerId, ScoreKind.Spin));
-                }
+                if (!wasSpinning && car.State.SpinTime > 0f) CreditSpin(patch.OwnerId, car);
             }
         }
+    }
+
+    /// <summary>Style points to whoever dropped what spun <paramref name="victim"/> (not for spinning yourself).</summary>
+    private void CreditSpin(int ownerId, RaceCar victim)
+    {
+        if (ownerId != victim.Id && ownerId >= 0 && ownerId < _cars.Count) _scoreEvents.Add(new ScoreEvent(ownerId, ScoreKind.Spin));
     }
 }

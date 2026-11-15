@@ -73,6 +73,9 @@ public sealed class RaceClient : IRaceSession
     public TrackSelection HostTrack { get; private set; } = TrackSelection.Fixed(TrackCode.Classic(TrackId.Toybox));
     public CatchUpLevel HostCatchUp { get; private set; }
     public int HostSeriesLength { get; private set; } = 1;
+
+    /// <summary>How many cars the host fills the grid up to with bots.</summary>
+    public int HostCarCount { get; private set; } = 4;
     public IReadOnlyList<LobbyPlayer> Players { get; private set; } = [];
     public bool LocalReady => Players.FirstOrDefault(p => p.Id == PlayerId)?.Ready ?? false;
 
@@ -237,8 +240,9 @@ public sealed class RaceClient : IRaceSession
         FillWithBots = r.ReadBool();
         RaceInProgress = r.ReadBool();
         HostBotDifficulty = (BotDifficulty)Math.Min(r.ReadByte(), (byte)2);
-        HostCatchUp = (CatchUpLevel)Math.Min(r.ReadByte(), (byte)2);
+        HostCatchUp = CatchUpPresets.From(r.ReadByte());
         HostSeriesLength = Math.Max((int)r.ReadByte(), 1);
+        HostCarCount = Math.Clamp((int)r.ReadByte(), 1, Protocol.MaxPlayers);
         var source = (TrackSource)Math.Min(r.ReadByte(), (byte)TrackSource.Random);
         HostTrack = new TrackSelection(source, r.ReadTrackCode());
         int count = r.ReadByte();
@@ -275,6 +279,7 @@ public sealed class RaceClient : IRaceSession
             int jokerCooldown = r.ReadByte();
             CarLook look = CarLook.From(r.ReadByte(), r.ReadByte());
             byte owner = r.ReadByte();
+            bool rottenEgg = r.ReadBool();
             if (owner == 0 && name.Length == 0) name = BotRoster.NameOf(bots, BotNames);
             if (owner == 0) bots++;
 
@@ -285,6 +290,7 @@ public sealed class RaceClient : IRaceSession
             car.Simulated = owner == PlayerId;
             car.JokerCooldown = jokerCooldown;
             car.JokerAllowed = jokerCooldown == 0;
+            car.RottenEgg = rottenEgg;
             if (owner == PlayerId) local = car;
         }
 

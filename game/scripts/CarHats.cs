@@ -20,6 +20,10 @@ public static class CarHats
         HatKind.PropellerCap => "Propellcaps",
         HatKind.VikingHelmet => "Vikinghjelm",
         HatKind.PartyHat => "Bursdagshatt",
+        HatKind.Laurel => "Laurbærkrans",
+        HatKind.Colander => "Dørslag",
+        HatKind.Trophy => "Pokal",
+        HatKind.Eggshell => "Eggeskall",
         _ => "Ingen lue",
     };
 
@@ -127,6 +131,106 @@ public static class CarHats
                 root.AddChild(Part(new SphereMesh { Radius = 0.12f, Height = 0.24f }, white, new Vector3(0, 0.84f, 0)));
                 break;
             }
+            case HatKind.Laurel:
+            {
+                var leaf = Toon.Paint(new Color(0.35f, 0.7f, 0.25f));
+                var dark = Toon.Paint(new Color(0.22f, 0.5f, 0.18f));
+                for (int i = 0; i < 14; i++)
+                {
+                    // Two branches round the head, open at the front.
+                    float a = Mathf.Pi * 0.18f + i * (Mathf.Tau - Mathf.Pi * 0.36f) / 13f;
+                    var at = new Vector3(Mathf.Cos(a) * 0.42f, 0.1f + (i % 2) * 0.05f, Mathf.Sin(a) * 0.42f);
+                    root.AddChild(Part(new SphereMesh { Radius = 0.14f, Height = 0.28f }, i % 2 == 0 ? leaf : dark, at,
+                        new Vector3(0, -Mathf.RadToDeg(a), 35f), new Vector3(1.4f, 0.35f, 0.6f)));
+                }
+
+                root.AddChild(Part(new SphereMesh { Radius = 0.07f, Height = 0.14f }, gold, new Vector3(-0.44f, 0.1f, 0)));
+                break;
+            }
+            case HatKind.Colander:
+            {
+                var steel = Toon.Material(new Color(0.78f, 0.8f, 0.84f), 0.25f);
+                root.AddChild(Part(new SphereMesh { Radius = 0.46f, Height = 0.92f, IsHemisphere = true }, steel, Vector3.Zero, scale: new Vector3(1f, 0.8f, 1f)));
+                root.AddChild(Part(new CylinderMesh { TopRadius = 0.5f, BottomRadius = 0.5f, Height = 0.05f }, steel, new Vector3(0, 0.02f, 0)));
+                for (int ring = 0; ring < 2; ring++)
+                {
+                    for (int i = 0; i < 8; i++)
+                    {
+                        float a = i * Mathf.Tau / 8f + ring * 0.4f;
+                        float r = ring == 0 ? 0.4f : 0.24f;
+                        float y = ring == 0 ? 0.16f : 0.3f;
+                        root.AddChild(Part(new SphereMesh { Radius = 0.04f, Height = 0.08f }, ink, new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r)));
+                    }
+                }
+
+                foreach (float z in new[] { -1f, 1f })
+                {
+                    root.AddChild(Part(new BoxMesh { Size = new Vector3(0.12f, 0.06f, 0.22f) }, steel, new Vector3(0, 0.04f, z * 0.58f)));
+                }
+
+                // A strand of spaghetti still hanging off it.
+                root.AddChild(Part(new CylinderMesh { TopRadius = 0.025f, BottomRadius = 0.025f, Height = 0.5f }, Toon.Paint(new Color(1f, 0.85f, 0.45f)), new Vector3(0.3f, 0.05f, 0.35f), new Vector3(20, 0, 30)));
+                break;
+            }
+            case HatKind.Trophy:
+            {
+                root.AddChild(Part(new CylinderMesh { TopRadius = 0.22f, BottomRadius = 0.26f, Height = 0.1f }, Toon.Material(new Color(0.3f, 0.2f, 0.12f), 0.7f), new Vector3(0, 0.05f, 0)));
+                root.AddChild(Part(new CylinderMesh { TopRadius = 0.05f, BottomRadius = 0.08f, Height = 0.22f }, gold, new Vector3(0, 0.2f, 0)));
+                root.AddChild(Part(new CylinderMesh { TopRadius = 0.34f, BottomRadius = 0.16f, Height = 0.42f }, gold, new Vector3(0, 0.52f, 0)));
+                foreach (float z in new[] { -1f, 1f })
+                {
+                    root.AddChild(Part(new TorusMesh { InnerRadius = 0.08f, OuterRadius = 0.14f }, gold, new Vector3(0, 0.55f, z * 0.34f), new Vector3(90, 0, 0)));
+                }
+
+                root.AddChild(Part(new SphereMesh { Radius = 0.08f, Height = 0.16f }, Toon.Paint(new Color(0.9f, 0.15f, 0.3f)), new Vector3(0.27f, 0.52f, 0)));
+                break;
+            }
+            case HatKind.Eggshell:
+            {
+                var shell = Toon.Paint(new Color(0.99f, 0.96f, 0.88f));
+                root.AddChild(Part(new SphereMesh { Radius = 0.44f, Height = 0.88f, IsHemisphere = true }, shell, Vector3.Zero, scale: new Vector3(0.95f, 1.15f, 0.95f)));
+                // The jagged edge where it cracked.
+                for (int i = 0; i < 10; i++)
+                {
+                    float a = i * Mathf.Tau / 10f;
+                    root.AddChild(Part(new CylinderMesh { TopRadius = 0f, BottomRadius = 0.11f, Height = 0.16f }, shell,
+                        new Vector3(Mathf.Cos(a) * 0.38f, -0.02f, Mathf.Sin(a) * 0.38f), new Vector3(180, 0, 0)));
+                }
+
+                root.AddChild(Part(new SphereMesh { Radius = 0.08f, Height = 0.16f }, Toon.Paint(new Color(1f, 0.75f, 0.15f)), new Vector3(0.1f, 0.48f, 0.1f), scale: new Vector3(1.4f, 0.4f, 1f)));
+                break;
+            }
+        }
+
+        return root;
+    }
+
+    /// <summary>
+    /// The rotten egg for whoever came last: a greenish egg on the roof with stink puffs that float up and around
+    /// (<paramref name="puffs"/>, animated by the car). Replaces the hat for that race.
+    /// </summary>
+    public static Node3D BuildRottenEgg(out Node3D[] puffs)
+    {
+        var root = new Node3D { Name = "RottenEgg", Position = RoofSpot, Scale = Vector3.One * 1.6f };
+        var shell = Toon.Paint(new Color(0.74f, 0.84f, 0.45f));
+        var spot = Toon.Paint(new Color(0.5f, 0.58f, 0.3f));
+        var ink = Toon.Material(new Color(0.13f, 0.11f, 0.16f), 0.8f);
+        root.AddChild(Part(new SphereMesh { Radius = 0.36f, Height = 0.72f }, shell, new Vector3(0, 0.4f, 0), new Vector3(0, 0, -12), new Vector3(1f, 1.3f, 1f)));
+        foreach ((float x, float y, float z) in new[] { (0.2f, 0.55f, 0.22f), (-0.15f, 0.3f, 0.28f), (0.05f, 0.75f, -0.2f), (-0.25f, 0.5f, -0.18f) })
+        {
+            root.AddChild(Part(new SphereMesh { Radius = 0.07f, Height = 0.14f }, spot, new Vector3(x, y, z), scale: new Vector3(1f, 0.5f, 1f)));
+        }
+
+        // A crack down the front.
+        root.AddChild(Part(new BoxMesh { Size = new Vector3(0.03f, 0.3f, 0.03f) }, ink, new Vector3(0.36f, 0.5f, 0.02f), new Vector3(0, 0, 18)));
+        root.AddChild(Part(new BoxMesh { Size = new Vector3(0.03f, 0.18f, 0.03f) }, ink, new Vector3(0.37f, 0.33f, 0.06f), new Vector3(0, 0, -25)));
+
+        var stink = Toon.Material(new Color(0.45f, 0.85f, 0.2f), 0.9f);
+        puffs = new Node3D[4];
+        for (int i = 0; i < puffs.Length; i++)
+        {
+            puffs[i] = Part(new SphereMesh { Radius = 0.2f, Height = 0.4f }, stink, Vector3.Zero);
+            root.AddChild(puffs[i]);
         }
 
         return root;

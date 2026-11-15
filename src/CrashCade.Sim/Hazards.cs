@@ -18,7 +18,8 @@ public enum TrainPhase : byte
 public readonly record struct TrainState(TrainPhase Phase, float Progress, int Direction);
 
 /// <summary>The big ball rolling across the road, if one is out.</summary>
-public readonly record struct BallState(Vector2 Position, Vector2 Velocity, float Radius, float RollAngle);
+/// <param name="Start">When this ball set off: tells one ball from the next.</param>
+public readonly record struct BallState(Vector2 Position, Vector2 Velocity, float Radius, float RollAngle, float Start = 0f);
 
 /// <summary>
 /// The random events of a race (the toy train and the rolling ball), worked out from the race time and a
@@ -99,7 +100,7 @@ public sealed class Hazards
             (Vector2 p, Vector2 t) = _track.SampleAt(distance);
             Vector2 across = new Vector2(-t.Y, t.X) * side;
             float lateral = -travel / 2f + into * speed;
-            return new BallState(p + across * lateral, across * speed, BallRadius, into * speed / BallRadius);
+            return new BallState(p + across * lateral, across * speed, BallRadius, into * speed / BallRadius, start);
         }
 
         return null;

@@ -33,6 +33,9 @@ public partial class CarVisual : Node3D
     private MeshInstance3D _shield = null!;
     private MeshInstance3D _bubble = null!;
     private Node3D? _propeller;
+    private Node3D? _hatNode;
+    private Node3D? _rottenEgg;
+    private Node3D[] _stinkPuffs = [];
     private bool _wasSpinning;
     private bool _wasSkidding;
     private float _lastDizzy;
@@ -121,8 +124,8 @@ public partial class CarVisual : Node3D
 
         _squash.AddChild(Part(new CylinderMesh { TopRadius = 0.12f, BottomRadius = 0.12f, Height = 0.35f }, Toon.Material(new Color(0.6f, 0.62f, 0.68f), 0.3f), new Vector3(-1.45f, 0.55f, 0.42f), new Vector3(0, 0, 90)));
 
-        Node3D? hatNode = CarHats.Build(hat, color, out _propeller);
-        if (hatNode != null) _squash.AddChild(hatNode);
+        _hatNode = CarHats.Build(hat, color, out _propeller);
+        if (_hatNode != null) _squash.AddChild(_hatNode);
 
         // Face.
         var eyes = new List<Node3D>();
@@ -253,6 +256,33 @@ public partial class CarVisual : Node3D
     }
 
     /// <summary>Draws the car at an interpolated simulation state and runs its animations and effects.</summary>
+    /// <summary>Puts the rotten egg on the roof instead of the hat (came last in the previous race), or takes it off.</summary>
+    public void SetRottenEgg(bool on)
+    {
+        if (on == (_rottenEgg?.Visible ?? false)) return;
+        if (on && _rottenEgg == null)
+        {
+            _rottenEgg = CarHats.BuildRottenEgg(out _stinkPuffs);
+            _squash.AddChild(_rottenEgg);
+        }
+
+        if (_rottenEgg != null) _rottenEgg.Visible = on;
+        if (_hatNode != null) _hatNode.Visible = !on;
+    }
+
+    /// <summary>Stink puffs drift up from the rotten egg, grow and fade, and start again.</summary>
+    private void AnimateStink()
+    {
+        if (_rottenEgg is not { Visible: true }) return;
+        for (int i = 0; i < _stinkPuffs.Length; i++)
+        {
+            float t = (_time * 0.6f + i / (float)_stinkPuffs.Length) % 1f;
+            float a = i * 1.7f + _time * 1.3f;
+            _stinkPuffs[i].Position = new Vector3(Mathf.Cos(a) * 0.35f, 0.7f + t * 1.1f, Mathf.Sin(a) * 0.35f);
+            _stinkPuffs[i].Scale = Vector3.One * (0.6f + t * 1.2f) * (1f - t * 0.8f);
+        }
+    }
+
     public void UpdateFrom(in CarState s, float steer, CarParams p, float delta)
     {
         if (_height > 0.4f && s.Height <= 0f) _stretchVelocity -= 4f;
@@ -273,6 +303,7 @@ public partial class CarVisual : Node3D
         DetectKnock(s);
         DetectImpact(velocity, delta);
         AnimateDizzy(s, delta);
+        AnimateStink();
 
         // Lean out of corners, squat under acceleration, dive under braking.
         float blend = 1f - Mathf.Exp(-10f * delta);

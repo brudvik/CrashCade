@@ -31,8 +31,17 @@ public sealed class ClientSettings
     /// <summary>Races per championship: 1, 3 or 5.</summary>
     public int SeriesLength { get; set; } = 3;
 
-    /// <summary>How much help those behind get, offline and when hosting: 0 little, 1 normal, 2 a lot.</summary>
+    /// <summary>How much help those behind get, offline and when hosting: a <see cref="CrashCade.Sim.CatchUpLevel"/> (0 little, 1 normal, 2 a lot, 3 off).</summary>
     public int CatchUp { get; set; } = 1;
+
+    /// <summary>Cars in a race, offline and when hosting (bots fill up to it): 1 (drive alone) to 8.</summary>
+    public int CarCount { get; set; } = 4;
+
+    /// <summary>Everything the player has done, for trophies and the hats they unlock.</summary>
+    public PlayerStats Stats { get; set; } = new();
+
+    /// <summary>The player's best lap on each track, by track code (e.g. "K1-7KQ2MX" or "L0-000000").</summary>
+    public Dictionary<string, float> BestLaps { get; set; } = [];
 
     /// <summary>The car's colour (palette index) and hat (a <see cref="CrashCade.Sim.HatKind"/>).</summary>
     public int CarColor { get; set; }

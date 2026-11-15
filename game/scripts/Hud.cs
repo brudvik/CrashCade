@@ -114,6 +114,39 @@ public partial class Hud : CanvasLayer
         BuildResults();
     }
 
+    /// <summary>The player's best lap on this track (from earlier races), shown next to this race's best; null if none.</summary>
+    public float? TrackRecord { get; set; }
+
+    private readonly List<Trophy> _pendingTrophies = [];
+
+    /// <summary>Trophies just earned: a notice now, and a line on the results screen.</summary>
+    public void AnnounceTrophies(IReadOnlyList<Trophy> trophies)
+    {
+        foreach (Trophy trophy in trophies)
+        {
+            Notice(Loc.F("TROFÉ: {0}!", Loc.T(trophy.Title).ToUpperInvariant()), UiTheme.Gold);
+            _pendingTrophies.Add(trophy);
+        }
+
+        if (_resultsShown) ShowPendingTrophies();
+    }
+
+    private void ShowPendingTrophies()
+    {
+        foreach (Trophy trophy in _pendingTrophies)
+        {
+            string text = Loc.F("Nytt trofé: {0}!", Loc.T(trophy.Title));
+            if (trophy.Hat != HatKind.None) text += "  " + Loc.F("Du har låst opp: {0}", Loc.T(CarHats.NameOf(trophy.Hat)));
+            _awards.AddChild(new Label { Text = "★ " + text, HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = UiTheme.Shout(22, UiTheme.Go) });
+        }
+
+        _pendingTrophies.Clear();
+    }
+
+    /// <summary>A lap better than the player's earlier best on this track.</summary>
+    public void NewRecord(float lap, float previous) =>
+        Notice(Loc.F("BANEREKORD! {0}", FormatTime(lap)), new Color(0.55f, 1f, 0.6f));
+
     public void SetTrack(Track track)
     {
         _trackCode = track.Code;
@@ -153,7 +186,8 @@ public partial class Hud : CanvasLayer
         }
 
         _lap.Text = Loc.F("RUNDE {0}/{1}", lap, race.Laps);
-        _times.Text = Loc.F("{0}   Beste: {1}", FormatTime(race.RaceTime), FormatTime(player.BestLapTime));
+        _times.Text = Loc.F("{0}   Beste: {1}", FormatTime(race.RaceTime), FormatTime(player.BestLapTime))
+            + (TrackRecord is { } record ? "   " + Loc.F("Rekord: {0}", FormatTime(record)) : "");
 
         UpdatePoints(player);
         UpdateCenterText(race, player, position);
@@ -336,6 +370,7 @@ public partial class Hud : CanvasLayer
         ItemKind.Bubble => "SÅPEBOBLE",
         ItemKind.Butter => "SMØRKLATT",
         ItemKind.Bouncer => "GUMMIBALL",
+        ItemKind.FakeBox => "FALSK GAVE",
         _ => "",
     });
 
@@ -348,6 +383,7 @@ public partial class Hud : CanvasLayer
         ItemKind.Bubble => "BOBLE",
         ItemKind.Butter => "SMØR",
         ItemKind.Bouncer => "BALL",
+        ItemKind.FakeBox => "FALSK",
         _ => "",
     });
 
@@ -359,6 +395,7 @@ public partial class Hud : CanvasLayer
         ItemKind.Bubble => new Color(0.4f, 0.85f, 0.95f),
         ItemKind.Butter => new Color(0.95f, 0.8f, 0.25f),
         ItemKind.Bouncer => new Color(1f, 0.3f, 0.4f),
+        ItemKind.FakeBox => new Color(0.95f, 0.45f, 0.7f),
         _ => new Color(1f, 0.58f, 0.15f),
     };
 
@@ -445,8 +482,9 @@ public partial class Hud : CanvasLayer
         _catchUp = new Label
         {
             AnchorLeft = 1, AnchorRight = 1, AnchorTop = 1, AnchorBottom = 1,
-            OffsetLeft = -340, OffsetRight = -30, OffsetTop = -64, OffsetBottom = -26,
+            OffsetLeft = -340, OffsetRight = -30, OffsetTop = -90, OffsetBottom = -26,
             HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
             LabelSettings = UiTheme.Shout(24, new Color(0.45f, 0.9f, 1f)),
         };
         AddChild(_catchUp);
@@ -479,8 +517,21 @@ public partial class Hud : CanvasLayer
         CarState s = player.State;
         UpdateGifts(player);
 
+        // The catch-up help in the open: tailwind for those behind, headwind for a leader far ahead, and the
+        // guaranteed turbo when far behind.
         int bonus = Mathf.RoundToInt(s.CatchUp * 100f);
-        _catchUp.Text = bonus >= 2 && !player.Finished ? Loc.F("MEDVIND +{0} %", bonus) : "";
+        int headwind = Mathf.RoundToInt(s.Headwind * 100f);
+        CarParams p = player.Params;
+        bool turbo = p.CatchUpMaxBonus > 0f && s.CatchUp >= p.CatchUpMaxBonus * p.TurboGuaranteeShare;
+        string wind = player.Finished ? ""
+            : headwind >= 1 ? Loc.F("«« MOTVIND -{0} %", headwind)
+            : bonus >= 2 ? Loc.F("»» MEDVIND +{0} %", bonus) + (turbo ? "\n" + Loc.T("Neste gave: TURBO") : "")
+            : "";
+        _catchUp.Text = wind;
+        _catchUp.LabelSettings.FontColor = headwind >= 1 ? new Color(1f, 0.6f, 0.45f) : new Color(0.45f, 0.9f, 1f);
+        float pulse = wind.Length > 0 ? 1f + 0.06f * Mathf.Sin(Time.GetTicksMsec() / 1000f * (6f + bonus * 0.3f)) : 1f;
+        _catchUp.PivotOffset = new Vector2(_catchUp.Size.X, _catchUp.Size.Y / 2f);
+        _catchUp.Scale = new Vector2(pulse, pulse);
 
         float slip = player.Params.SlipstreamTime > 0f ? s.SlipCharge / player.Params.SlipstreamTime : 0f;
         _slipMeter.Visible = slip > 0.05f;
@@ -584,7 +635,8 @@ public partial class Hud : CanvasLayer
         {
             case RacePhase.Countdown when race.CountdownRemaining > 3f:
                 center = TrackNames.Shout(_trackCode);
-                sub = _trackCode.IsClassic ? Loc.T("Gjør deg klar!") : Loc.F("Bane {0} – gjør deg klar!", _trackCode);
+                sub = player.RottenEgg ? Loc.T("Du kom sist: du kjører med det råtne egget!")
+                    : _trackCode.IsClassic ? Loc.T("Gjør deg klar!") : Loc.F("Bane {0} – gjør deg klar!", _trackCode);
                 color = UiTheme.Accent;
                 break;
             case RacePhase.Countdown:
@@ -675,6 +727,18 @@ public partial class Hud : CanvasLayer
                 LabelSettings = UiTheme.Shout(20, UiTheme.Gold),
             });
         }
+
+        if (Race.RottenEggFor(race.Standings()) is { } loser)
+        {
+            _awards.AddChild(new Label
+            {
+                Text = Loc.F("Råttent egg neste løp: {0}", loser.Name),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                LabelSettings = UiTheme.Shout(20, new Color(0.7f, 0.9f, 0.4f)),
+            });
+        }
+
+        ShowPendingTrophies();
 
         // Ranked by points: the first over the line doesn't necessarily win.
         SeriesInfo series = session.Series;

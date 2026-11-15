@@ -6,7 +6,7 @@ public sealed class ServerOptions
 {
     public int Laps = 3;
 
-    /// <summary>Fill empty grid slots with bots up to <see cref="BotFillTarget"/> cars.</summary>
+    /// <summary>Fill empty grid slots with bots up to <see cref="BotFillTarget"/> cars (the host's "Biler" choice).</summary>
     public bool FillWithBots = true;
     public int BotFillTarget = 4;
 
@@ -57,6 +57,9 @@ public sealed class RaceServer : IDisposable
     private Championship? _series;
     private bool _recorded;
 
+    /// <summary>The car key (player id, or 1000 + bot) that came last in the previous race and gets the rotten egg, or -1.</summary>
+    private int _rottenEggKey = -1;
+
     private uint _tick;
     private byte _nextPlayerId = 1;
     private byte _leaderId;
@@ -90,6 +93,7 @@ public sealed class RaceServer : IDisposable
             if (race.Phase == RacePhase.Finished && !_recorded && _series != null)
             {
                 _recorded = true;
+                _rottenEggKey = Race.RottenEggFor(race.Standings()) is { } loser ? _carKeys[loser.Id] : -1;
                 _series.Record(race.Cars.Select(c => (_carKeys[c.Id], c.Score)));
                 foreach (RaceCar car in race.Cars) car.SeriesTotal = _series.TotalOf(_carKeys[car.Id]);
             }
@@ -391,6 +395,7 @@ public sealed class RaceServer : IDisposable
             car.JokerAllowed = _series.JokerAllowed(_carKeys[car.Id]);
             car.JokerCooldown = _series.JokerCooldown(_carKeys[car.Id]);
             car.SeriesTotal = _series.TotalOf(_carKeys[car.Id]);
+            car.RottenEgg = _carKeys[car.Id] == _rottenEggKey;
         }
 
         ByteWriter w = _writer.Begin(MessageType.RaceStart);
@@ -410,6 +415,7 @@ public sealed class RaceServer : IDisposable
             w.WriteByte(_carLooks[car.Id].Color);
             w.WriteByte((byte)_carLooks[car.Id].Hat);
             w.WriteByte(owners[car.Id]);
+            w.WriteBool(car.RottenEgg);
         }
 
         Broadcast(w, Delivery.Reliable);
@@ -458,6 +464,7 @@ public sealed class RaceServer : IDisposable
         w.WriteByte((byte)_options.BotDifficulty);
         w.WriteByte((byte)_options.CatchUpLevel);
         w.WriteByte((byte)_options.SeriesLength);
+        w.WriteByte((byte)Math.Clamp(_options.BotFillTarget, 1, Protocol.MaxPlayers));
         w.WriteByte((byte)_options.Track.Source);
         w.WriteTrackCode(_options.Track.Next);
         w.WriteByte((byte)players.Count);

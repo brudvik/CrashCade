@@ -17,8 +17,14 @@ public partial class MainMenu : CanvasLayer
     /// <summary>The bot difficulty was changed (0 easy, 1 normal, 2 hard).</summary>
     public event Action<int>? DifficultyChanged;
 
-    /// <summary>The catch-up level was changed (0 little, 1 normal, 2 a lot).</summary>
+    /// <summary>The catch-up level was changed (a <see cref="CrashCade.Sim.CatchUpLevel"/>).</summary>
     public event Action<int>? CatchUpChanged;
+
+    /// <summary>The number of cars in a race was changed (1 = drive alone, up to 8).</summary>
+    public event Action<int>? CarCountChanged;
+
+    /// <summary>"Trofeer" was pressed.</summary>
+    public event Action? TrophiesRequested;
 
     /// <summary>The track choice was changed (see <see cref="ClientSettings.Track"/>).</summary>
     public event Action<int>? TrackChanged;
@@ -54,6 +60,8 @@ public partial class MainMenu : CanvasLayer
     private Button _saveTrack = null!;
     private MenuButton _savedTracks = null!;
     private readonly List<string> _savedCodes = [];
+    private OptionButton _hats = null!;
+    private Label _nameLabel = null!;
 
     /// <summary>While a window (settings, how to play) is on top, Tab mustn't wander into the menu behind it.</summary>
     public void SetInteractive(bool interactive) =>
@@ -103,14 +111,34 @@ public partial class MainMenu : CanvasLayer
             tween.TweenProperty(logo, "scale", Vector2.One, 0.6f).SetTrans(Tween.TransitionType.Sine);
         };
 
-        layout.AddChild(new Label { Text = Loc.T("Navn") });
-        _name = new LineEdit { Text = settings.Name, PlaceholderText = Loc.T("Hva skal de andre se?"), MaxLength = 16 };
-        layout.AddChild(_name);
+        _nameLabel = new Label { Text = Loc.T("Navn") };
+        layout.AddChild(_nameLabel);
+        var nameRow = new HBoxContainer();
+        nameRow.AddThemeConstantOverride("separation", 8);
+        _name = new LineEdit { Text = settings.Name, PlaceholderText = Loc.T("Hva skal de andre se?"), MaxLength = 16, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        nameRow.AddChild(_name);
+        Button trophies = MakeButton(Loc.T("★ Trofeer"), () => TrophiesRequested?.Invoke());
+        trophies.TooltipText = Loc.T("Titler og hatter du kan låse opp");
+        nameRow.AddChild(trophies);
+        layout.AddChild(nameRow);
 
         layout.AddChild(LookRow(settings.Look));
         layout.AddChild(TrackRows(settings));
-        layout.AddChild(Choice("Bots:", ["Lett", "Normal", "Vanskelig"], settings.BotDifficulty, level => DifficultyChanged?.Invoke(level)));
-        layout.AddChild(Choice("Innhenting:", ["Litt", "Normal", "Mye"], settings.CatchUp, level => CatchUpChanged?.Invoke(level)));
+        HBoxContainer bots = Choice("Bots:", ["Lett", "Normal", "Vanskelig"], settings.BotDifficulty, level => DifficultyChanged?.Invoke(level));
+        var cars = new OptionButton { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 40), TooltipText = Loc.T("Hvor mange biler i løpet (bots fyller opp)") };
+        cars.AddItem(Loc.T("Bare meg"));
+        for (int n = 2; n <= CrashCade.Net.Protocol.MaxPlayers; n++) cars.AddItem(Loc.F("{0} biler", n));
+        cars.Selected = Math.Clamp(settings.CarCount, 1, CrashCade.Net.Protocol.MaxPlayers) - 1;
+        cars.ItemSelected += index =>
+        {
+            GameAudio.Instance?.Click();
+            CarCountChanged?.Invoke((int)index + 1);
+        };
+        bots.AddChild(cars);
+        layout.AddChild(bots);
+        CrashCade.Sim.CatchUpLevel[] catchUpOrder = CrashCade.Sim.CatchUpPresets.MenuOrder;
+        int catchUpIndex = Math.Max(0, Array.IndexOf(catchUpOrder, CrashCade.Sim.CatchUpPresets.From(settings.CatchUp)));
+        layout.AddChild(Choice("Innhenting:", ["Av", "Litt", "Normal", "Mye"], catchUpIndex, index => CatchUpChanged?.Invoke((int)catchUpOrder[index])));
         int[] lengths = [1, 3, 5];
         layout.AddChild(Choice("Løp:", ["1", "3", "5"], Math.Max(0, Array.IndexOf(lengths, settings.SeriesLength)), index => SeriesLengthChanged?.Invoke(lengths[index])));
 
@@ -156,6 +184,22 @@ public partial class MainMenu : CanvasLayer
 
     public void SetStatus(string text) => _status.Text = Loc.T(text);
 
+    /// <summary>Hats a trophy hasn't unlocked yet are greyed out with what it takes; the title goes next to "Navn".</summary>
+    public void ShowProgress(PlayerStats stats)
+    {
+        for (int i = 0; i < _hats.ItemCount; i++)
+        {
+            var hat = (CrashCade.Sim.HatKind)i;
+            Trophy? unlock = Trophies.UnlockFor(hat);
+            bool locked = unlock != null && !unlock.IsEarned(stats);
+            _hats.SetItemText(i, locked ? Loc.F("{0} (låst)", Loc.T(CarHats.NameOf(hat))) : Loc.T(CarHats.NameOf(hat)));
+            _hats.SetItemDisabled(i, locked);
+            _hats.SetItemTooltip(i, locked ? Trophies.Describe(unlock!) : "");
+        }
+
+        _nameLabel.Text = stats.Title is { } title ? Loc.F("Navn  ·  «{0}»", Loc.T(title)) : Loc.T("Navn");
+    }
+
     public void SetSteamStatus(string text) => _steam.Text = Loc.T(text);
 
     /// <summary>"Bil:" with a colour drop-down (a swatch for each colour) and a hat drop-down.</summary>
@@ -176,6 +220,7 @@ public partial class MainMenu : CanvasLayer
 
         var hats = new OptionButton { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 40) };
         for (int i = 0; i < CrashCade.Sim.CarLook.HatCount; i++) hats.AddItem(Loc.T(CarHats.NameOf((CrashCade.Sim.HatKind)i)));
+        _hats = hats;
 
         colors.Selected = look.Color;
         hats.Selected = (int)look.Hat;

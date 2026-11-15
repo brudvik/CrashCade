@@ -133,16 +133,15 @@ public static class TrackLayouts
                 new SurfacePatch(SurfaceKind.Syrup, 393f, 14f, -8f, -1.5f),
                 new SurfacePatch(SurfaceKind.Syrup, 640f, 14f, 1.5f, 8f),
                 new SurfacePatch(SurfaceKind.Butter, 505f, 14f, -1f, 8f),
+                // Two cheese graters on the left straight: the clean line between them is one car wide, and
+                // missing it rattles you and slows you down instead of stopping you dead.
+                new SurfacePatch(SurfaceKind.Grater, 594f, 16f, -8f, -1.6f),
+                new SurfacePatch(SurfaceKind.Grater, 594f, 16f, 3.6f, 8f),
             ],
             Ramps =
             [
                 // A cutting board on the right-hand lane of the bottom straight.
                 new Ramp(328f, 3f, 1f, 7f),
-            ],
-            Narrowings =
-            [
-                // Two big tins pinch the left straight down to one car's width.
-                new Narrowing(596f, 610f, 1f, 4.8f, 8f),
             ],
             // A rolling orange instead of the beach ball.
             BallRanges =

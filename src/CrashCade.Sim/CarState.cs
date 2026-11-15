@@ -61,6 +61,15 @@ public enum CarEvents
 
     /// <summary>Hit by someone's rubber ball.</summary>
     BouncerHit = 1 << 26,
+
+    /// <summary>Driving over a cheese grater (every tick it is).</summary>
+    Grater = 1 << 27,
+
+    /// <summary>Drove into a fake gift box.</summary>
+    FakeBoxHit = 1 << 28,
+
+    /// <summary>Cracked the kitchen's rolling egg.</summary>
+    EggCracked = 1 << 29,
 }
 
 /// <summary>What kind of knock a car took, from its own point of view.</summary>
@@ -269,6 +278,9 @@ public struct CarState
 
     /// <summary>Catch-up bonus right now: 0.1 = 10 % more top speed and acceleration.</summary>
     public float CatchUp;
+
+    /// <summary>Headwind right now for a leader far ahead: 0.05 = 5 % less. Local only, for the HUD.</summary>
+    public float Headwind;
 
     /// <summary>On a boost pad last tick (a pad only kicks once per pass).</summary>
     public bool OnPad;

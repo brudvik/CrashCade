@@ -1,11 +1,14 @@
 namespace CrashCade.Sim;
 
-/// <summary>How much help those behind get: "Litt", "Normal" or "Mye". The host picks it for everyone.</summary>
+/// <summary>How much help those behind get: "Av", "Litt", "Normal" or "Mye". The host picks it for everyone. Sent as a byte, so only append.</summary>
 public enum CatchUpLevel : byte
 {
     Low,
     Normal,
     High,
+
+    /// <summary>No tailwind, no headwind, no guaranteed turbo: a clean race.</summary>
+    Off,
 }
 
 /// <summary>
@@ -15,12 +18,26 @@ public enum CatchUpLevel : byte
 /// </summary>
 public static class CatchUpPresets
 {
+    /// <summary>The levels in the order the menu lists them, from none to a lot.</summary>
+    public static readonly CatchUpLevel[] MenuOrder = [CatchUpLevel.Off, CatchUpLevel.Low, CatchUpLevel.Normal, CatchUpLevel.High];
+
+    /// <summary>Reads a stored level, falling back to Normal for anything unknown.</summary>
+    public static CatchUpLevel From(int value) => Enum.IsDefined((CatchUpLevel)value) ? (CatchUpLevel)value : CatchUpLevel.Normal;
+
     public static void Apply(CarParams p, CatchUpLevel level)
     {
         switch (level)
         {
             case CatchUpLevel.Low:
                 p.CatchUpMaxBonus = 0.12f;
+                p.CatchUpFullGap = 90f;
+                p.CatchUpMinBonus = 0f;
+                p.LeaderHeadwindMax = 0f;
+                p.LeaderHeadwindLead = 80f;
+                p.TurboGuaranteeShare = 1f;
+                break;
+            case CatchUpLevel.Off:
+                p.CatchUpMaxBonus = 0f;
                 p.CatchUpFullGap = 90f;
                 p.CatchUpMinBonus = 0f;
                 p.LeaderHeadwindMax = 0f;

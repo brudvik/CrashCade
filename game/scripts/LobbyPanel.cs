@@ -84,10 +84,11 @@ public partial class LobbyPanel : CanvasLayer
     public void UpdateFrom(RaceClient client, string hostInfo, string? roomCode, bool canInvite)
     {
         string[] levels = ["Lett", "Normal", "Vanskelig"];
-        string[] catchUp = ["Litt", "Normal", "Mye"];
+        string[] catchUp = ["Litt", "Normal", "Mye", "Av"];
         string track = TrackNames.Of(client.HostTrack);
         _choices.Text = Loc.F("Bane: {3}   ·   Bots: {0}   ·   Innhenting: {1}   ·   Løp: {2}",
-            Loc.T(levels[(int)client.HostBotDifficulty]), Loc.T(catchUp[(int)client.HostCatchUp]), client.HostSeriesLength, track);
+            Loc.T(levels[(int)client.HostBotDifficulty]), Loc.T(catchUp[(int)client.HostCatchUp]), client.HostSeriesLength, track)
+            + "   ·   " + Loc.F("Biler: {0}", client.HostCarCount);
         _roomRow.Visible = roomCode != null;
         _roomCode.Text = Loc.F("Romkode: {0}", roomCode ?? "");
         _invite.Visible = canInvite;

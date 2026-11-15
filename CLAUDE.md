@@ -40,12 +40,22 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   position-weighted roll), `TrackHazards` (what they do to a car). Catch-up ("medvind") and slipstream live in `World`.
   Bot difficulty (`BotDifficulty` → `BotSkill`: speed scale, share of catch-up, marbles, item delay, how hard it steers around cars — Easy/Normal avoid, Hard rams) is chosen in
   the main menu and applies offline and to the host's bots. Easy must stay winnable for small children.
+  Cars per race (menu "Biler", 1–8): offline `OfflineSession(bots:)`, hosting `ServerOptions.BotFillTarget`.
+  Bots keep drops (marbles, butter, fake gift) away from bridges (`AutoPilot.NearBridge`).
+  Kitchen extras: the rolling ball is an egg that cracks on the first car (`World.CrackEgg`) and leaves a
+  `DropKind.Yolk` patch (slides like butter; the drop message also hides the egg in other games); a cheese
+  `SurfaceKind.Grater` on the classic kitchen's left straight slows without stopping. The fake gift
+  (`ItemKind.FakeBox` → `DropKind.FakeBox`) bursts on the first car to touch it in every game and spins it.
+  Rotten egg: last on the results (`Race.RottenEggFor`) wears it next race (`RaceCar.RottenEgg`, sent in
+  `RaceStart`), only for show. Trophies (`game/scripts/Trophies.cs`): stats in `ClientSettings.Stats`, titles,
+  and hats appended to `HatKind` that a trophy unlocks; best lap per track code in `ClientSettings.BestLaps`.
   Boosts: drifts (tier 1 = one, tier 2 = two) and slipstreams put boosts in a store (`CarState.BoostCharges`, max
   `CarState.MaxBoostCharges` = 3, local only, not sent); `CarInput.Boost` fires one (`World.FireBoost`), and fired
   boosts stack up to three charges' worth. Boost pads and the turbo gift still boost at once. Bots fire on straights.
   Gifts queue the same way: `CarState.Item` (next used) + `Item2`/`Item3`, max `CarState.MaxItems` = 3, oldest first;
   one gift per box row per pass (`RaceCar.LastGiftRow`); a full store raises `CarEvents.ItemStoreFull`.
-  Catch-up level (`CatchUpPresets`: Low/Normal/High — tailwind for cars behind incl. a small floor, headwind for a
+  Catch-up level (`CatchUpPresets`: Off/Low/Normal/High; `Off` was appended, so the menu lists `MenuOrder`; the HUD shows
+  tailwind/headwind and the guaranteed turbo — tailwind for cars behind incl. a small floor, headwind for a
   leader far ahead of cars that can catch up, guaranteed turbo when far behind) is also a main-menu choice; it is
   written into the host's `CarParams`, so every player uses the same. Tuned by simulating a good driver against one
   10 % slower: Normal leaves the slower one ~1 s behind and lets them win about a third of the time.
@@ -82,7 +92,7 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   (`game/assets/music/ka-brudvik-crashcade-theme.mp3`, "CrashCade Theme" by Kjell Arne Brudvik), with the old
   synth loop as fallback. `GameAudio` plays them (buses Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
 - Logo and icon: `game/assets/logo` (menu logo, start-up `LogoIntro`, boot splash, window/exe icon). `--no-intro` skips the intro.
-- Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--howto`, `--open-pause` (open those panels), `--tuning` (tuning panel outside the editor), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts through corners), `--hold-boosts` (autopilot keeps its boosts and gifts, to see the HUD fill up), `--gift bubble|butter|bouncer|…` (offline: every car gets that gift now and then), `--laps N` (offline), `--crash-test`
+- Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--howto`, `--trophies`, `--open-pause` (open those panels), `--tuning` (tuning panel outside the editor), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts through corners), `--hold-boosts` (autopilot keeps its boosts and gifts, to see the HUD fill up), `--gift bubble|butter|bouncer|…` (offline: every car gets that gift now and then), `--laps N` (offline), `--rotten-egg` (offline: you and a bot wear the rotten egg), `--crash-test`
   (a bot T-bones you after the start), `--screenshot-interval S`, `--perf` (frame times, printed every 10 s —
   printing to the console every second caused the very stutter it measured), and `--no-fx/--no-skids/
   --no-outline/--no-shadows/--no-audio/--no-vsync` to isolate costs. F3 in game shows FPS and the slowest frame.
@@ -132,7 +142,7 @@ Friends play remotely, and the game must not depend on servers the author runs.
 - MVP netcode: each client is authoritative for its own car; the host owns the `Race` (phases, laps, results, later power-ups).
   Remote cars are interpolated ~100 ms behind. Sends are 60 Hz; the render clock is corrected gently
   (see `RaceClient.AdvanceRenderClock`) — aggressive correction caused visible stutter.
-- Bump `Protocol.Version` whenever a message layout changes (now 10).
+- Bump `Protocol.Version` whenever a message layout changes (now 11).
 - The host sends the whole track in `RaceStart` (`WriteTrack`: code, width, control points, every feature), not just
   its code, so players never depend on having the same generator version; `Lobby` carries the `TrackSelection`.
 - Train and ball need no messages: every game computes them from `World.HazardTime` (the host's race clock) and

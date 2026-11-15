@@ -53,6 +53,9 @@ public enum SurfaceKind : byte
 
     /// <summary>Syrup: sticky, the car slows right down.</summary>
     Syrup,
+
+    /// <summary>A cheese grater lying on the road: it rattles the car and holds it back, less than syrup.</summary>
+    Grater,
 }
 
 /// <summary>A patch on the road that changes the grip. Covers the same kind of area as a <see cref="BoostPad"/>.</summary>

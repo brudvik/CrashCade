@@ -81,6 +81,8 @@ public sealed class CarParams
     [Tunable(0.3f, 4, "Bane", "Plask: tid i maten (s)")] public float FallDuration = 1.3f;
     [Tunable(0, 6, "Bane", "Sirup: brems per sekund")] public float SyrupDrag = 2.2f;
     [Tunable(0, 1, "Bane", "Sirup: toppfart (andel)")] public float SyrupMaxSpeed = 0.45f;
+    [Tunable(0, 6, "Bane", "Rivjern: brems per sekund")] public float GraterDrag = 1.6f;
+    [Tunable(0, 1, "Bane", "Rivjern: toppfart (andel)")] public float GraterMaxSpeed = 0.62f;
 
     [Tunable(0, 4, "Gjenstander", "Turbo (s)")] public float TurboTime = 1.8f;
     [Tunable(2, 20, "Gjenstander", "Fjærsprett-fart opp")] public float SpringJumpSpeed = 11f;
@@ -89,6 +91,9 @@ public sealed class CarParams
     [Tunable(2, 30, "Gjenstander", "Såpeboble varer (s)")] public float BubbleTime = 10f;
     [Tunable(2, 30, "Gjenstander", "Smørklatt varer (s)")] public float ButterLifetime = 12f;
     [Tunable(0.5f, 5, "Gjenstander", "Smørklatt radius (m)")] public float ButterRadius = 1.9f;
+    [Tunable(5, 60, "Gjenstander", "Falsk gave varer (s)")] public float FakeBoxLifetime = 30f;
+    [Tunable(2, 30, "Bane", "Eggeplomme varer (s)")] public float YolkLifetime = 14f;
+    [Tunable(0.5f, 5, "Bane", "Eggeplomme radius (m)")] public float YolkRadius = 2.4f;
     [Tunable(0.3f, 3, "Gjenstander", "Smørklatt: skli (s)")] public float ButterSlideTime = 1.1f;
     [Tunable(10, 80, "Gjenstander", "Gummiball fart (m/s)")] public float BouncerSpeed = 44f;
     [Tunable(1, 8, "Gjenstander", "Gummiball varer (s)")] public float BouncerLifetime = 3.5f;

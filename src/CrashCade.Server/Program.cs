@@ -3,7 +3,7 @@ using CrashCade.Net;
 using CrashCade.Sim;
 
 // Dedicated CrashCade server: the same host logic the game runs when you press "Host", without a player.
-// Usage: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen|random-playroom|random-kitchen|KODE] [--no-bots]
+// Usage: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen|random-playroom|random-kitchen|KODE] [--cars 4] [--catch-up off|low|normal|high] [--no-bots]
 int port = Protocol.DefaultPort;
 var options = new ServerOptions();
 for (int i = 0; i < args.Length; i++)
@@ -19,12 +19,19 @@ for (int i = 0; i < args.Length; i++)
         case "--track" when i + 1 < args.Length:
             options.Track = TrackSelection.Parse(args[++i]) ?? throw new ArgumentException($"Ukjent bane: {args[i]}");
             break;
+        case "--cars" when i + 1 < args.Length:
+            options.BotFillTarget = Math.Clamp(int.Parse(args[++i]), 1, Protocol.MaxPlayers);
+            break;
+        case "--catch-up" when i + 1 < args.Length:
+            options.CatchUpLevel = Enum.TryParse(args[++i], ignoreCase: true, out CatchUpLevel level) && Enum.IsDefined(level) ? level : throw new ArgumentException($"Ukjent innhenting: {args[i]}");
+            CatchUpPresets.Apply(options.CarParams, options.CatchUpLevel);
+            break;
         case "--no-bots":
             options.FillWithBots = false;
             break;
         default:
             Console.Error.WriteLine($"Ukjent argument: {args[i]}");
-            Console.Error.WriteLine("Bruk: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen|random-playroom|random-kitchen|KODE] [--no-bots]");
+            Console.Error.WriteLine("Bruk: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen|random-playroom|random-kitchen|KODE] [--cars 4] [--catch-up off|low|normal|high] [--no-bots]");
             return 1;
     }
 }
@@ -32,7 +39,7 @@ for (int i = 0; i < args.Length; i++)
 using var transport = new LiteNetServerTransport(port);
 using var server = new RaceServer(transport, options);
 string trackText = options.Track.Source == TrackSource.Random ? $"tilfeldig ({options.Track.Theme})" : options.Track.Next.ToString();
-Console.WriteLine($"CrashCade-server lytter på UDP {transport.Port} ({options.Laps} runder, bane {trackText}, bots: {(options.FillWithBots ? "på" : "av")}). Ctrl+C avslutter.");
+Console.WriteLine($"CrashCade-server lytter på UDP {transport.Port} ({options.Laps} runder, bane {trackText}, bots: {(options.FillWithBots ? $"fyller opp til {options.BotFillTarget} biler" : "av")}, innhenting: {options.CatchUpLevel}). Ctrl+C avslutter.");
 
 var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>

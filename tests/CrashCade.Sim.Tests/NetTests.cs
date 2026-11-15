@@ -9,10 +9,10 @@ public class NetTests
     /// <summary>A host and some players wired together in memory.</summary>
     private sealed class Setup : IDisposable
     {
-        public Setup(int players, int laps = 3, bool bots = false, TrackId track = TrackId.Toybox, TrackSelection? tracks = null)
+        public Setup(int players, int laps = 3, bool bots = false, TrackId track = TrackId.Toybox, TrackSelection? tracks = null, int cars = 4)
         {
             var transport = new LoopbackServerTransport();
-            Server = new RaceServer(transport, new ServerOptions { Laps = laps, FillWithBots = bots, Track = tracks ?? TrackSelection.Fixed(TrackCode.Classic(track)) });
+            Server = new RaceServer(transport, new ServerOptions { Laps = laps, FillWithBots = bots, BotFillTarget = cars, Track = tracks ?? TrackSelection.Fixed(TrackCode.Classic(track)) });
             for (int i = 0; i < players; i++) Clients.Add(new RaceClient(transport.CreateClient(), $"Spiller{i}"));
         }
 
@@ -86,6 +86,25 @@ public class NetTests
 
         // The lobby already shows the next one.
         s.TickUntil(() => s.Clients[0].HostTrack.Next != announced);
+    }
+
+    [Fact]
+    public void The_host_fills_to_the_chosen_number_of_cars_and_gives_the_last_one_the_rotten_egg()
+    {
+        using var s = new Setup(players: 2, laps: 1, bots: true, cars: 6);
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+        Assert.All(s.Clients, c => Assert.Equal(6, c.HostCarCount));
+        s.AllReady();
+        s.TickUntil(() => s.Clients.All(c => c.LocalCar != null));
+        Assert.All(s.Clients, c => Assert.Equal(6, c.Cars.Count));
+        Assert.All(s.Clients, c => Assert.DoesNotContain(c.Cars, car => car.RottenEgg));
+
+        s.TickUntil(() => s.Clients.All(c => c.View?.Phase == RacePhase.Finished), maxSeconds: 200f);
+        string last = Race.ScoreOrder(s.Clients[0].View!.Standings())[^1].Name;
+        s.AllReady();
+        s.TickUntil(() => s.Clients.All(c => c.View?.Phase == RacePhase.Countdown));
+
+        Assert.All(s.Clients, c => Assert.Equal(last, Assert.Single(c.Cars, car => car.RottenEgg).Name));
     }
 
     [Fact]

@@ -76,11 +76,12 @@ public partial class TrackProps : Node3D
         {
             Name = "Ball",
             Mesh = new SphereMesh { Radius = Hazards.BallRadius, Height = Hazards.BallRadius * 2f, RadialSegments = 32, Rings = 16 },
-            // In the kitchen the big ball is an orange.
-            MaterialOverride = new ShaderMaterial { Shader = new Shader { Code = kitchen ? OrangeShader : BeachBallShader } },
+            // In the kitchen the big ball is an egg: it wobbles as it rolls, and cracks on the first car it hits.
+            MaterialOverride = new ShaderMaterial { Shader = new Shader { Code = kitchen ? EggShader : BeachBallShader } },
             Visible = false,
         };
         AddChild(_ball);
+        _egg = kitchen;
 
         _ballWarning = new Label3D
         {
@@ -400,16 +401,30 @@ public partial class TrackProps : Node3D
         _lastPhase = train.Phase;
     }
 
+    private bool _egg;
+
     private void UpdateBall(World? world, float time)
     {
         BallState? ball = time >= 0f && world != null ? world.Hazards.Ball(time) : null;
+        if (ball is { } cracked && world!.IsCracked(cracked)) ball = null;
         _ball.Visible = ball.HasValue;
         if (ball is { } b)
         {
             _ball.Position = b.Position.ToGodot(b.Radius);
             var direction = b.Velocity.ToGodot().Normalized();
             Vector3 axis = Vector3.Up.Cross(direction).Normalized();
-            _ball.Basis = new Basis(axis, b.RollAngle);
+            if (_egg)
+            {
+                // Lying on its side, long along the roll axis, rocking a little from end to end.
+                float rock = MathF.Sin(b.RollAngle * 0.5f) * 0.3f;
+                var frame = new Basis(direction, Vector3.Up, direction.Cross(Vector3.Up));
+                _ball.Basis = new Basis(direction, rock) * new Basis(axis, b.RollAngle) * frame * Basis.FromScale(new Vector3(0.82f, 0.82f, 1.15f));
+                _ball.Position = b.Position.ToGodot(b.Radius * 0.82f);
+            }
+            else
+            {
+                _ball.Basis = new Basis(axis, b.RollAngle);
+            }
         }
 
         var next = time >= 0f && world != null ? world.Hazards.NextBall(time, 1.8f) : null;
@@ -435,14 +450,108 @@ public partial class TrackProps : Node3D
         {
             if (!_marbles.TryGetValue(patch.Id, out Node3D? node))
             {
-                node = patch.Kind == DropKind.Butter ? ButterLump(patch) : MarbleCluster(patch);
+                node = patch.Kind switch
+                {
+                    DropKind.Butter => ButterLump(patch),
+                    DropKind.Yolk => Yolk(patch),
+                    DropKind.FakeBox => FakeBox(patch),
+                    _ => MarbleCluster(patch),
+                };
                 AddChild(node);
                 _marbles[patch.Id] = node;
             }
 
             float left = patch.ExpiresAt - world!.Clock;
             node.Scale = Vector3.One * Mathf.Clamp(left, 0.05f, 1f);
+            if (patch.Kind == DropKind.FakeBox)
+            {
+                // A real gift box turns slowly round; the fake one only rocks on the spot.
+                float phase = patch.Id % 7;
+                node.GetChild<Node3D>(0).Rotation = new Vector3(0.1f * MathF.Sin(_time * 5f + phase), 0.3f * MathF.Sin(_time * 1.3f + phase), 0.12f * MathF.Sin(_time * 4f + phase));
+            }
         }
+    }
+
+    /// <summary>
+    /// A fake gift box: looks almost like the real ones, but the question mark is upside down, the ribbon is
+    /// grey and it doesn't turn. A sharp eye can spot it.
+    /// </summary>
+    private Node3D FakeBox(MarblePatch patch)
+    {
+        var root = new Node3D { Name = "FakeBox", Position = patch.Position.ToGodot(1.1f) };
+        var spin = new Node3D();
+        root.AddChild(spin);
+        Color color = BlockColors[patch.Id % BlockColors.Length].Darkened(0.15f);
+        var ribbon = Toon.Material(new Color(0.78f, 0.78f, 0.74f), 0.4f);
+        spin.AddChild(Mesh(new BoxMesh { Size = new Vector3(1.3f, 1.3f, 1.3f) }, Toon.Material(color, 0.5f), Vector3.Zero));
+        spin.AddChild(Mesh(new BoxMesh { Size = new Vector3(1.34f, 1.34f, 0.26f) }, ribbon, Vector3.Zero));
+        spin.AddChild(Mesh(new BoxMesh { Size = new Vector3(0.26f, 1.34f, 1.34f) }, ribbon, Vector3.Zero));
+        spin.AddChild(Mesh(new SphereMesh { Radius = 0.28f, Height = 0.4f }, ribbon, new Vector3(0, 0.78f, 0)));
+        foreach (float side in new[] { 1f, -1f })
+        {
+            spin.AddChild(new Label3D
+            {
+                Text = "¿",
+                Font = UiTheme.Comic,
+                FontSize = 96,
+                OutlineSize = 18,
+                PixelSize = 0.01f,
+                Modulate = Colors.White,
+                OutlineModulate = UiTheme.Ink,
+                Position = new Vector3(0, 0, side * 0.68f),
+                RotationDegrees = new Vector3(0, side > 0 ? 0 : 180, 0),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            });
+        }
+
+        return root;
+    }
+
+    /// <summary>A cracked egg on the road: a puddle of white, the yolk on top and bits of shell.</summary>
+    private static Node3D Yolk(MarblePatch patch)
+    {
+        var root = new Node3D { Name = "Yolk", Position = patch.Position.ToGodot() };
+        var rng = new Random(patch.Id);
+        var white = Toon.Material(new Color(0.97f, 0.97f, 0.92f), 0.15f);
+        var yolk = Toon.Material(new Color(1f, 0.7f, 0.1f), 0.2f);
+        var shell = Toon.Paint(new Color(0.99f, 0.96f, 0.88f));
+        for (int i = 0; i < 5; i++)
+        {
+            float angle = rng.NextSingle() * Mathf.Tau;
+            float r = patch.Radius * (0.4f + rng.NextSingle() * 0.25f);
+            float off = i == 0 ? 0f : patch.Radius * 0.4f;
+            root.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = r, BottomRadius = r, Height = 0.05f, RadialSegments = 20 },
+                MaterialOverride = white,
+                Position = new Vector3(MathF.Cos(angle) * off, 0.04f + i * 0.003f, MathF.Sin(angle) * off),
+                Scale = new Vector3(1f + rng.NextSingle() * 0.4f, 1f, 1f),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            });
+        }
+
+        root.AddChild(new MeshInstance3D
+        {
+            Mesh = new SphereMesh { Radius = patch.Radius * 0.35f, Height = patch.Radius * 0.35f, IsHemisphere = true },
+            MaterialOverride = yolk,
+            Position = new Vector3(0.2f, 0.06f, -0.1f),
+        });
+        for (int i = 0; i < 4; i++)
+        {
+            float angle = rng.NextSingle() * Mathf.Tau;
+            float r = patch.Radius * (0.8f + rng.NextSingle() * 0.4f);
+            root.AddChild(new MeshInstance3D
+            {
+                Mesh = new SphereMesh { Radius = 0.45f, Height = 0.9f, IsHemisphere = true },
+                MaterialOverride = shell,
+                Position = new Vector3(MathF.Cos(angle) * r, 0.05f, MathF.Sin(angle) * r),
+                RotationDegrees = new Vector3(rng.NextSingle() * 160f, rng.NextSingle() * 360f, 0),
+                Scale = new Vector3(1f, 0.6f, 0.8f),
+            });
+        }
+
+        root.Scale = Vector3.One * 0.2f;
+        return root;
     }
 
     private readonly Dictionary<int, Node3D> _rubberBalls = [];

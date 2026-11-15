@@ -214,6 +214,10 @@ public sealed class Race : IRaceView
         .Select(s => s.Car)
         .ToList();
 
+    /// <summary>Who gets the rotten egg for the next race: last on the results (by points), when at least two raced.</summary>
+    public static RaceCar? RottenEggFor(IReadOnlyList<RaceStanding> standings) =>
+        standings.Count >= 2 ? ScoreOrder(standings)[^1] : null;
+
     /// <summary>Remembers where each car was when it started its last lap.</summary>
     private void TrackFinalLapPlaces()
     {

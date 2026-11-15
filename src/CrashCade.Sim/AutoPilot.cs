@@ -27,7 +27,7 @@ public readonly record struct BotSkill(float SpeedScale, float CatchUpScale, boo
     {
         BotDifficulty.Easy => new(0.82f, 0f, false, 2.5f, AvoidCars: 1f),
         BotDifficulty.Hard => new(1.04f, 1f, true, 0.8f),
-        _ => new(0.89f, 0.35f, true, 2f, AvoidCars: 0.75f),
+        _ => new(0.92f, 0.5f, true, 1.6f, AvoidCars: 0.75f),
     };
 }
 
@@ -152,6 +152,20 @@ public static class AutoPilot
     /// behind (easy bots only drop it with nobody near, so it doesn't block the gifts behind it); the rubber ball
     /// waits for a car ahead in line. A gift held too long is used anyway.
     /// </summary>
+    /// <summary>How far before a bridge bots keep their marbles, butter and fake gifts.</summary>
+    private const float BridgeMargin = 25f;
+
+    /// <summary>On a bridge, or within <see cref="BridgeMargin"/> before one.</summary>
+    private static bool NearBridge(Track track, float distance)
+    {
+        for (float ahead = 0f; ahead <= BridgeMargin; ahead += 5f)
+        {
+            if (track.Features.BridgeAt(track, track.Wrap(distance + ahead)) != null) return true;
+        }
+
+        return false;
+    }
+
     private static bool WantsToUse(RaceCar car, World world, float delay)
     {
         float held = car.State.ItemHeldTime;
@@ -159,6 +173,9 @@ public static class AutoPilot
         {
             case ItemKind.Marbles:
             case ItemKind.Butter:
+            case ItemKind.FakeBox:
+                // Not on a bridge or just before one: a car spun there falls in, and that's no fun to watch bots do.
+                if (NearBridge(world.Track, car.State.TrackDistance)) return false;
                 if (!car.Skill.DropsMarbles) return !AnyCarWithin(car, world, -60f, 0f, float.MaxValue);
                 return AnyCarWithin(car, world, -25f, -3f, float.MaxValue) || held > delay + 8f;
             case ItemKind.Bouncer:

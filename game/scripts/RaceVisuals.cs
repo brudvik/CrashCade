@@ -86,6 +86,7 @@ public partial class RaceVisuals : Node3D
             RaceCar car = cars[i];
             CarVisual visual = _visuals[i];
 
+            visual.SetRottenEgg(car.RottenEgg && podium == null);
             int place = podium?.FirstOrDefault(s => s.Car == car)?.Position ?? 0;
             if (podium != null && place is >= 1 and <= 3)
             {

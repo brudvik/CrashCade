@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 10;
+    public const ushort Version = 11;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;
@@ -431,7 +431,7 @@ public static class Codec
         var surfaces = new List<SurfacePatch>();
         for (int i = r.ReadByte(); i > 0; i--)
         {
-            var kind = (SurfaceKind)Math.Min(r.ReadByte(), (byte)SurfaceKind.Syrup);
+            var kind = (SurfaceKind)Math.Min(r.ReadByte(), (byte)SurfaceKind.Grater);
             surfaces.Add(new SurfacePatch(kind, r.ReadFloat(), r.ReadFloat(), r.ReadFloat(), r.ReadFloat()));
         }
 

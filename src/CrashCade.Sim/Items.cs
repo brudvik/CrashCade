@@ -26,13 +26,22 @@ public enum ItemKind : byte
 
     /// <summary>"Gummiball": a rubber ball that rolls ahead along the road and spins the first car it hits.</summary>
     Bouncer = 7,
+
+    /// <summary>"Falsk gave": a gift box that isn't, dropped behind the car; whoever drives into it spins.</summary>
+    FakeBox = 8,
 }
 
-/// <summary>What lies on the road after someone dropped it.</summary>
+/// <summary>What lies on the road after someone dropped it. Sent as a byte, so only append.</summary>
 public enum DropKind : byte
 {
     Marbles = 0,
     Butter = 1,
+
+    /// <summary>The yolk of a cracked egg (the kitchen's rolling egg): slippery like butter.</summary>
+    Yolk = 2,
+
+    /// <summary>A fake gift box: spins whoever touches it, and is gone once anyone has.</summary>
+    FakeBox = 3,
 }
 
 /// <summary>Marbles or butter lying on the road. <see cref="Id"/> is unique per race: the owner's car id and a counter.</summary>
@@ -71,9 +80,11 @@ public static class ItemRoll
         float bubble = 0.35f - 0.1f * behind;
         float bouncer = 0.1f + 0.5f * behind;
         float turbo = 0.05f + 1.55f * behind;
-        float roll = random * (marbles + butter + spring + bubble + bouncer + turbo);
+        float fake = 0.3f - 0.25f * behind;
+        float roll = random * (marbles + butter + spring + bubble + bouncer + turbo + fake);
         if ((roll -= marbles) < 0f) return ItemKind.Marbles;
         if ((roll -= butter) < 0f) return ItemKind.Butter;
+        if ((roll -= fake) < 0f) return ItemKind.FakeBox;
         if ((roll -= spring) < 0f) return ItemKind.Spring;
         if ((roll -= bubble) < 0f) return ItemKind.Bubble;
         return roll < bouncer ? ItemKind.Bouncer : ItemKind.Turbo;
