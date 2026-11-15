@@ -66,6 +66,13 @@ at the same table.
 - A cutting board to jump off, sugar cubes that let one car through, and a rolling orange
 - Choose the track in the main menu; when you host, everyone races on yours
 
+**Random tracks**
+- *Random playroom* and *Random kitchen* build a new track for every race: a new shape, with the boost pads, ramps,
+  narrowings, gift boxes, train crossing or bridge, butter and syrup placed to fit it
+- Every track has a code like `K1-7KQ2MX`. Liked one? Press *★ Save* on the results screen, pick it later from
+  *Saved* in the menu, or choose *Track code* and type a code a friend sent you
+- Online, the host's track is sent to everyone, so all players drive exactly the same one
+
 **Gifts**
 - **Marbles**: drop them behind you, and whoever drives into them spins
 - **Butter**: drop a lump behind you; whoever drives into it slides and wobbles
@@ -166,7 +173,10 @@ dotnet run --project src/CrashCade.Server -- --port 7777            # dedicated 
 ```
 
 Useful flags after `--`: `--offline`, `--host`, `--join <address>`, `--name <name>`, `--lang en|no`, `--laps N`,
-`--seed N`, `--autopilot`, `--no-intro`.
+`--seed N`, `--track toybox|kitchen|random-playroom|random-kitchen|<code>`, `--autopilot`, `--no-intro`.
+
+To look through many generated tracks at once: `dotnet run --project tools/TrackGallery -- --count 48` writes
+`tracks.html` with a drawing of each.
 
 ## How it's built
 
@@ -177,6 +187,7 @@ src/CrashCade.Net     Networking: transports (LiteNetLib UDP, in-memory loopback
                       race server (host) and client. Offline and online look the same to the game.
 src/CrashCade.Steam   Steam: lobbies with room codes, friend invites, Valve relay transport.
 src/CrashCade.Server  Dedicated server (console app).
+tools/TrackGallery    Draws many generated tracks on one page, to judge the track generator by eye.
 game/                 Godot project: scene built in code, toon rendering, UI, audio, intro.
 tests/                xUnit tests for the simulation and networking.
 ```

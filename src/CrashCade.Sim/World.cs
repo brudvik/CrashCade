@@ -26,6 +26,10 @@ public sealed class RaceCar
     /// <summary>Speed and catch-up strength: the bot difficulty for bots, full for players.</summary>
     public BotSkill Skill { get; set; } = BotSkill.Human;
 
+    /// <summary>The autopilot's memory for getting unstuck: how long it has been stuck facing a wall, and how long it still backs out.</summary>
+    public float BotStuckTime { get; set; }
+    public float BotReverseTime { get; set; }
+
     /// <summary>Race time when this car took the chequered flag, or null while still racing.</summary>
     public float? FinishTime { get; set; }
     public bool Finished => FinishTime.HasValue;

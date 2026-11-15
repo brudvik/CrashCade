@@ -3,7 +3,7 @@ using CrashCade.Net;
 using CrashCade.Sim;
 
 // Dedicated CrashCade server: the same host logic the game runs when you press "Host", without a player.
-// Usage: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen] [--no-bots]
+// Usage: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen|random-playroom|random-kitchen|KODE] [--no-bots]
 int port = Protocol.DefaultPort;
 var options = new ServerOptions();
 for (int i = 0; i < args.Length; i++)
@@ -17,21 +17,22 @@ for (int i = 0; i < args.Length; i++)
             options.Laps = int.Parse(args[++i]);
             break;
         case "--track" when i + 1 < args.Length:
-            options.Track = Enum.Parse<TrackId>(args[++i], ignoreCase: true);
+            options.Track = TrackSelection.Parse(args[++i]) ?? throw new ArgumentException($"Ukjent bane: {args[i]}");
             break;
         case "--no-bots":
             options.FillWithBots = false;
             break;
         default:
             Console.Error.WriteLine($"Ukjent argument: {args[i]}");
-            Console.Error.WriteLine("Bruk: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen] [--no-bots]");
+            Console.Error.WriteLine("Bruk: CrashCade.Server [--port 7777] [--laps 3] [--track toybox|kitchen|random-playroom|random-kitchen|KODE] [--no-bots]");
             return 1;
     }
 }
 
 using var transport = new LiteNetServerTransport(port);
 using var server = new RaceServer(transport, options);
-Console.WriteLine($"CrashCade-server lytter på UDP {transport.Port} ({options.Laps} runder, bots: {(options.FillWithBots ? "på" : "av")}). Ctrl+C avslutter.");
+string trackText = options.Track.Source == TrackSource.Random ? $"tilfeldig ({options.Track.Theme})" : options.Track.Next.ToString();
+Console.WriteLine($"CrashCade-server lytter på UDP {transport.Port} ({options.Laps} runder, bane {trackText}, bots: {(options.FillWithBots ? "på" : "av")}). Ctrl+C avslutter.");
 
 var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
@@ -64,3 +65,4 @@ while (!stop.IsCancellationRequested)
 }
 
 return 0;
+

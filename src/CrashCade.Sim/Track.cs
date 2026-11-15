@@ -38,8 +38,18 @@ public sealed class Track
 
     public float HalfWidth { get; }
 
-    /// <summary>Which layout this is (decides the scenery around it).</summary>
-    public TrackId Id { get; set; }
+    /// <summary>Which track this is: a classic layout or a generated one. Shown to players so they can drive it again.</summary>
+    public TrackCode Code { get; set; }
+
+    /// <summary>The world the track is set in (decides the scenery around it).</summary>
+    public TrackTheme Theme => Code.Theme;
+
+    /// <summary>
+    /// The points the centreline was smoothed through (<see cref="FromControlPoints"/>); null for a track built
+    /// from raw points. With <see cref="HalfWidth"/> and <see cref="Features"/> they are all it takes to rebuild the
+    /// track exactly, so this is what the host sends.
+    /// </summary>
+    public Vector2[]? ControlPoints { get; private init; }
     public float Length { get; }
 
     /// <summary>Boost pads, narrowings, ramps, item boxes and so on placed on this track.</summary>
@@ -64,7 +74,7 @@ public sealed class Track
             }
         }
 
-        return new Track(points.ToArray(), width / 2f);
+        return new Track(points.ToArray(), width / 2f) { ControlPoints = controlPoints.ToArray() };
     }
 
     /// <summary>
@@ -114,10 +124,10 @@ public sealed class Track
             outward);
     }
 
-    /// <summary>Centreline position and driving direction at a distance along the track (wraps around).</summary>
     /// <summary>A distance along the centreline brought into [0, <see cref="Length"/>).</summary>
     public float Wrap(float distance) => ((distance % Length) + Length) % Length;
 
+    /// <summary>Centreline position and driving direction at a distance along the track (wraps around).</summary>
     public (Vector2 Position, Vector2 Tangent) SampleAt(float distance)
     {
         float d = distance % Length;

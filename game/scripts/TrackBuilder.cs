@@ -47,7 +47,7 @@ public static class TrackBuilder
 
     public static Node3D Build(Track track)
     {
-        _railColors = track.Id == TrackId.Kitchen ? KitchenRailColors : RailColors;
+        _railColors = track.Theme == TrackTheme.Kitchen ? KitchenRailColors : RailColors;
         _onBridge = BridgeSegments(track);
         var root = new Node3D { Name = "Track" };
         root.AddChild(Surface(track));

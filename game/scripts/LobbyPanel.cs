@@ -85,9 +85,9 @@ public partial class LobbyPanel : CanvasLayer
     {
         string[] levels = ["Lett", "Normal", "Vanskelig"];
         string[] catchUp = ["Litt", "Normal", "Mye"];
-        string track = client.HostTrack == CrashCade.Sim.TrackId.Kitchen ? "Kjøkkenet" : "Lekerommet";
+        string track = TrackNames.Of(client.HostTrack);
         _choices.Text = Loc.F("Bane: {3}   ·   Bots: {0}   ·   Innhenting: {1}   ·   Løp: {2}",
-            Loc.T(levels[(int)client.HostBotDifficulty]), Loc.T(catchUp[(int)client.HostCatchUp]), client.HostSeriesLength, Loc.T(track));
+            Loc.T(levels[(int)client.HostBotDifficulty]), Loc.T(catchUp[(int)client.HostCatchUp]), client.HostSeriesLength, track);
         _roomRow.Visible = roomCode != null;
         _roomCode.Text = Loc.F("Romkode: {0}", roomCode ?? "");
         _invite.Visible = canInvite;

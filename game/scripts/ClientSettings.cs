@@ -41,8 +41,19 @@ public sealed class ClientSettings
     /// <summary>The look the player chose, kept inside the palette and the hat list.</summary>
     public CrashCade.Sim.CarLook Look => CrashCade.Sim.CarLook.From((byte)Math.Clamp(CarColor, 0, 255), (byte)Math.Clamp(Hat, 0, 255));
 
-    /// <summary>The track offline and when hosting (a <see cref="CrashCade.Sim.TrackId"/>).</summary>
+    /// <summary>
+    /// The track choice offline and when hosting, as the menu lists it: 0 Lekerommet, 1 Kjøkkenet (the classics,
+    /// same numbers as <see cref="CrashCade.Sim.TrackId"/>), 2 random playroom, 3 random kitchen, 4 a track code.
+    /// </summary>
     public int Track { get; set; }
+
+    /// <summary>The track code for choice 4 (e.g. "L1-7KQ2MX").</summary>
+    public string? TrackCode { get; set; }
+
+    /// <summary>Track codes the player saved to drive again, newest first.</summary>
+    public List<string> SavedTracks { get; set; } = [];
+
+    public const int MaxSavedTracks = 30;
 
     /// <summary>How strong the bots are, offline and when hosting: 0 easy, 1 normal, 2 hard.</summary>
     public int BotDifficulty { get; set; } = 1;

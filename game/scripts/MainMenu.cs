@@ -20,8 +20,23 @@ public partial class MainMenu : CanvasLayer
     /// <summary>The catch-up level was changed (0 little, 1 normal, 2 a lot).</summary>
     public event Action<int>? CatchUpChanged;
 
-    /// <summary>The track was changed (a <see cref="CrashCade.Sim.TrackId"/>).</summary>
+    /// <summary>The track choice was changed (see <see cref="ClientSettings.Track"/>).</summary>
     public event Action<int>? TrackChanged;
+
+    /// <summary>A track code was typed (choice "Banekode").</summary>
+    public event Action<string>? TrackCodeEdited;
+
+    /// <summary>"Ny": roll another random track.</summary>
+    public event Action? NewTrackRequested;
+
+    /// <summary>"★": save the track shown.</summary>
+    public event Action? SaveTrackRequested;
+
+    /// <summary>A saved track was picked from the list.</summary>
+    public event Action<string>? SavedTrackPicked;
+
+    /// <summary>The number of track choices before the code choice (the code choice is index <see cref="CodeChoice"/>).</summary>
+    public const int CodeChoice = 4;
 
     /// <summary>The car's colour or hat was changed.</summary>
     public event Action<CrashCade.Sim.CarLook>? LookChanged;
@@ -33,6 +48,12 @@ public partial class MainMenu : CanvasLayer
 
     private Button _play = null!;
     private Control _panel = null!;
+    private OptionButton _trackChoice = null!;
+    private HBoxContainer _codeRow = null!;
+    private LineEdit _trackCode = null!;
+    private Button _saveTrack = null!;
+    private MenuButton _savedTracks = null!;
+    private readonly List<string> _savedCodes = [];
 
     /// <summary>While a window (settings, how to play) is on top, Tab mustn't wander into the menu behind it.</summary>
     public void SetInteractive(bool interactive) =>
@@ -60,7 +81,7 @@ public partial class MainMenu : CanvasLayer
         panel.AddChild(margin);
 
         var layout = new VBoxContainer();
-        layout.AddThemeConstantOverride("separation", 12);
+        layout.AddThemeConstantOverride("separation", 9);
         margin.AddChild(layout);
 
         var logo = new TextureRect
@@ -68,7 +89,7 @@ public partial class MainMenu : CanvasLayer
             Texture = GD.Load<Texture2D>("res://assets/logo/crashcade-logo.png"),
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-            CustomMinimumSize = new Vector2(0, 140),
+            CustomMinimumSize = new Vector2(0, 112),
             RotationDegrees = -2f,
         };
         layout.AddChild(logo);
@@ -87,7 +108,7 @@ public partial class MainMenu : CanvasLayer
         layout.AddChild(_name);
 
         layout.AddChild(LookRow(settings.Look));
-        layout.AddChild(Choice("Bane:", ["Lekerommet", "Kjøkkenet"], settings.Track, track => TrackChanged?.Invoke(track)));
+        layout.AddChild(TrackRows(settings));
         layout.AddChild(Choice("Bots:", ["Lett", "Normal", "Vanskelig"], settings.BotDifficulty, level => DifficultyChanged?.Invoke(level)));
         layout.AddChild(Choice("Innhenting:", ["Litt", "Normal", "Mye"], settings.CatchUp, level => CatchUpChanged?.Invoke(level)));
         int[] lengths = [1, 3, 5];
@@ -169,6 +190,66 @@ public partial class MainMenu : CanvasLayer
         row.AddChild(colors);
         row.AddChild(hats);
         return row;
+    }
+
+    /// <summary>
+    /// "Bane:" with the classics, a random track of each theme and a track code; under it, for the last three,
+    /// the code of the track (typed, or the random one coming up), a button for a new random one, ★ to save it
+    /// and the list of saved tracks.
+    /// </summary>
+    private VBoxContainer TrackRows(ClientSettings settings)
+    {
+        var rows = new VBoxContainer();
+        rows.AddThemeConstantOverride("separation", 6);
+        rows.AddChild(Choice("Bane:", ["Lekerommet", "Kjøkkenet", "Tilfeldig lekerom", "Tilfeldig kjøkken", "Banekode"], settings.Track, choice =>
+        {
+            TrackChanged?.Invoke(choice);
+        }));
+        _trackChoice = (OptionButton)rows.GetChild(0).GetChild(1);
+
+        _codeRow = new HBoxContainer();
+        _codeRow.AddThemeConstantOverride("separation", 8);
+        _codeRow.AddChild(new Control { CustomMinimumSize = new Vector2(130, 0) });
+        _trackCode = new LineEdit { PlaceholderText = "L1-7KQ2MX", MaxLength = 12, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 40) };
+        _trackCode.TextChanged += text => TrackCodeEdited?.Invoke(text);
+        _codeRow.AddChild(_trackCode);
+        Button roll = MakeButton(Loc.T("Ny"), () => NewTrackRequested?.Invoke());
+        roll.TooltipText = Loc.T("En ny tilfeldig bane");
+        _codeRow.AddChild(roll);
+        _saveTrack = MakeButton("★", () => SaveTrackRequested?.Invoke());
+        _saveTrack.TooltipText = Loc.T("Lagre banen");
+        _codeRow.AddChild(_saveTrack);
+        _savedTracks = new MenuButton { Text = Loc.T("Lagrede"), Flat = false, CustomMinimumSize = new Vector2(0, 40), TooltipText = Loc.T("Baner du har lagret") };
+        _savedTracks.GetPopup().IdPressed += id =>
+        {
+            GameAudio.Instance?.Click();
+            if (id >= 0 && id < _savedCodes.Count) SavedTrackPicked?.Invoke(_savedCodes[(int)id]);
+        };
+        _codeRow.AddChild(_savedTracks);
+        rows.AddChild(_codeRow);
+        return rows;
+    }
+
+    /// <summary>Shows the track choice and, for the generated ones, its code and whether it is saved.</summary>
+    public void ShowTrack(int choice, string code, bool editable, bool saved, IReadOnlyList<(string Code, string Label)> savedTracks)
+    {
+        if (_trackChoice.Selected != choice) _trackChoice.Selected = choice;
+        _codeRow.Visible = choice >= 2;
+        if (_trackCode.Text != code && (!editable || !_trackCode.HasFocus())) _trackCode.Text = code;
+        _trackCode.Editable = editable;
+        _saveTrack.Disabled = saved || code.Length == 0;
+        _saveTrack.Text = saved ? Loc.T("Lagret") : "★";
+
+        _savedCodes.Clear();
+        PopupMenu popup = _savedTracks.GetPopup();
+        popup.Clear();
+        foreach ((string savedCode, string label) in savedTracks)
+        {
+            popup.AddItem(label, _savedCodes.Count);
+            _savedCodes.Add(savedCode);
+        }
+
+        _savedTracks.Disabled = _savedCodes.Count == 0;
     }
 
     /// <summary>A label and a drop-down with a few choices.</summary>

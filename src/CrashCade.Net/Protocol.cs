@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 9;
+    public const ushort Version = 10;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;
@@ -348,5 +348,115 @@ public static class Codec
         if (count != ParamFields.Length) throw new InvalidDataException("Car parameter layout mismatch.");
         foreach (FieldInfo field in ParamFields) field.SetValue(p, r.ReadFloat());
         return p;
+    }
+    public static void WriteTrackCode(this ByteWriter w, TrackCode code)
+    {
+        w.WriteByte((byte)code.Theme);
+        w.WriteByte(code.Version);
+        w.WriteUInt(code.Seed);
+    }
+
+    public static TrackCode ReadTrackCode(this ByteReader r) =>
+        new((TrackTheme)Math.Min(r.ReadByte(), (byte)TrackTheme.Kitchen), r.ReadByte(), r.ReadUInt() & TrackCode.SeedMask);
+
+    /// <summary>
+    /// The whole track: code, width, control points and every feature. The host sends this rather than just the
+    /// code, so players build exactly the host's track even if their generator differs, and a shared track need
+    /// not be one this game could make itself.
+    /// </summary>
+    public static void WriteTrack(this ByteWriter w, Track track)
+    {
+        Vector2[] points = track.ControlPoints ?? throw new InvalidOperationException("Only tracks built from control points can be sent.");
+        w.WriteTrackCode(track.Code);
+        w.WriteFloat(track.HalfWidth * 2f);
+        w.WriteUShort((ushort)points.Length);
+        foreach (Vector2 p in points) w.WriteVector2(p);
+
+        TrackFeatures f = track.Features;
+        w.WriteByte((byte)f.ItemBoxRows.Count);
+        foreach (ItemBoxRow row in f.ItemBoxRows)
+        {
+            w.WriteFloat(row.Distance);
+            w.WriteByte((byte)row.Laterals.Length);
+            foreach (float l in row.Laterals) w.WriteFloat(l);
+        }
+
+        w.WriteByte((byte)f.BoostPads.Count);
+        foreach (BoostPad b in f.BoostPads) WriteFloats(w, b.Distance, b.Length, b.MinLateral, b.MaxLateral);
+        w.WriteByte((byte)f.Ramps.Count);
+        foreach (Ramp b in f.Ramps) WriteFloats(w, b.Distance, b.Depth, b.MinLateral, b.MaxLateral);
+        w.WriteByte((byte)f.Narrowings.Count);
+        foreach (Narrowing n in f.Narrowings) WriteFloats(w, n.Start, n.End, n.GapCenter, n.GapWidth, n.Taper);
+        w.WriteByte((byte)f.Bridges.Count);
+        foreach (Bridge b in f.Bridges) WriteFloats(w, b.Start, b.End, b.Center, b.Width);
+        w.WriteByte((byte)f.Surfaces.Count);
+        foreach (SurfacePatch s in f.Surfaces)
+        {
+            w.WriteByte((byte)s.Kind);
+            WriteFloats(w, s.Distance, s.Length, s.MinLateral, s.MaxLateral);
+        }
+
+        w.WriteByte((byte)f.BallRanges.Count);
+        foreach (TrackRange b in f.BallRanges) WriteFloats(w, b.Start, b.End);
+        w.WriteBool(f.Crossing.HasValue);
+        if (f.Crossing is { } c) WriteFloats(w, c.Distance, c.HalfDepth);
+    }
+
+    public static Track ReadTrack(this ByteReader r)
+    {
+        TrackCode code = r.ReadTrackCode();
+        float width = r.ReadFloat();
+        int count = r.ReadUShort();
+        if (count is < 3 or > 512 || width is < 4f or > 40f) throw new InvalidDataException("Bad track.");
+        var points = new Vector2[count];
+        for (int i = 0; i < count; i++) points[i] = r.ReadVector2();
+
+        var rows = new List<ItemBoxRow>();
+        for (int i = r.ReadByte(); i > 0; i--)
+        {
+            float distance = r.ReadFloat();
+            var laterals = new float[r.ReadByte()];
+            for (int k = 0; k < laterals.Length; k++) laterals[k] = r.ReadFloat();
+            rows.Add(new ItemBoxRow(distance, laterals));
+        }
+
+        var pads = new List<BoostPad>();
+        for (int i = r.ReadByte(); i > 0; i--) pads.Add(new BoostPad(r.ReadFloat(), r.ReadFloat(), r.ReadFloat(), r.ReadFloat()));
+        var ramps = new List<Ramp>();
+        for (int i = r.ReadByte(); i > 0; i--) ramps.Add(new Ramp(r.ReadFloat(), r.ReadFloat(), r.ReadFloat(), r.ReadFloat()));
+        var narrowings = new List<Narrowing>();
+        for (int i = r.ReadByte(); i > 0; i--) narrowings.Add(new Narrowing(r.ReadFloat(), r.ReadFloat(), r.ReadFloat(), r.ReadFloat(), r.ReadFloat()));
+        var bridges = new List<Bridge>();
+        for (int i = r.ReadByte(); i > 0; i--) bridges.Add(new Bridge(r.ReadFloat(), r.ReadFloat(), r.ReadFloat(), r.ReadFloat()));
+        var surfaces = new List<SurfacePatch>();
+        for (int i = r.ReadByte(); i > 0; i--)
+        {
+            var kind = (SurfaceKind)Math.Min(r.ReadByte(), (byte)SurfaceKind.Syrup);
+            surfaces.Add(new SurfacePatch(kind, r.ReadFloat(), r.ReadFloat(), r.ReadFloat(), r.ReadFloat()));
+        }
+
+        var balls = new List<TrackRange>();
+        for (int i = r.ReadByte(); i > 0; i--) balls.Add(new TrackRange(r.ReadFloat(), r.ReadFloat()));
+        RailCrossing? crossing = r.ReadBool() ? new RailCrossing(r.ReadFloat(), r.ReadFloat()) : null;
+
+        Track track = Track.FromControlPoints(points, width);
+        track.Code = code;
+        track.Features = new TrackFeatures
+        {
+            ItemBoxRows = rows,
+            BoostPads = pads,
+            Ramps = ramps,
+            Narrowings = narrowings,
+            Bridges = bridges,
+            Surfaces = surfaces,
+            BallRanges = balls,
+            Crossing = crossing,
+        };
+        return track;
+    }
+
+    private static void WriteFloats(ByteWriter w, params ReadOnlySpan<float> values)
+    {
+        foreach (float v in values) w.WriteFloat(v);
     }
 }

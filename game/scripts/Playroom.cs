@@ -46,7 +46,10 @@ public partial class Playroom : Node3D
     private Material _lightOff = null!;
     private Material _lightRed = null!;
     private Material _lightGreen = null!;
-    private readonly Random _rng = new(7);
+    private Random _rng = new(7);
+
+    /// <summary>The shape of the track being built: size, corners, open floor.</summary>
+    private TrackAnalysis _analysis = null!;
 
     /// <summary>Boost pads, blocks, ramp, gift boxes, train crossing, ball and marbles.</summary>
     public TrackProps Props { get; private set; } = null!;
@@ -57,8 +60,12 @@ public partial class Playroom : Node3D
         _lightRed = Toon.Glow(new Color(1f, 0.15f, 0.1f), 4f);
         _lightGreen = Toon.Glow(new Color(0.2f, 1f, 0.3f), 4f);
 
-        bool kitchen = track.Id == TrackId.Kitchen;
-        PodiumCenter = kitchen ? KitchenPodium : PlayroomPodium;
+        bool kitchen = track.Theme == TrackTheme.Kitchen;
+        _analysis = TrackAnalysis.Of(track);
+
+        // Same toys in the same places every time a track is shown, different ones for different tracks.
+        _rng = new Random(track.Code.IsClassic ? 7 : (int)track.Code.Seed);
+        PodiumCenter = PodiumFor(track);
         if (kitchen)
         {
             AddChild(KitchenFloor());
@@ -124,20 +131,40 @@ public partial class Playroom : Node3D
         Position = new Vector3(0, -0.03f, 20),
     };
 
-    private static Node3D Rug()
+    /// <summary>
+    /// The hand-made tracks keep their hand-picked podium spot; a generated track gets the open spot in its
+    /// infield furthest from the road.
+    /// </summary>
+    private Vector3 PodiumFor(Track track)
     {
+        if (track.Code.IsClassic) return track.Theme == TrackTheme.Kitchen ? KitchenPodium : PlayroomPodium;
+        (SVector2 spot, _) = _analysis.OpenInfieldSpot();
+        return spot.ToGodot();
+    }
+
+    /// <summary>A rug under most of the track: the hand-made playroom keeps its own, a generated track gets one sized to it.</summary>
+    private Node3D Rug()
+    {
+        Vector2 size = new(176, 150);
+        var at = new Vector3(-10, 0, 25);
+        if (!(_analysis.Track.Code.IsClassic))
+        {
+            size = new Vector2(_analysis.Size.X * 0.84f, _analysis.Size.Y * 0.84f);
+            at = _analysis.Center.ToGodot();
+        }
+
         var rug = new Node3D { Name = "Rug" };
         rug.AddChild(new MeshInstance3D
         {
-            Mesh = new PlaneMesh { Size = new Vector2(176, 150) },
+            Mesh = new PlaneMesh { Size = size },
             MaterialOverride = Toon.Material(new Color(1f, 0.82f, 0.35f), 1f),
-            Position = new Vector3(-10, -0.02f, 25),
+            Position = at + new Vector3(0, -0.02f, 0),
         });
         rug.AddChild(new MeshInstance3D
         {
-            Mesh = new PlaneMesh { Size = new Vector2(166, 140) },
+            Mesh = new PlaneMesh { Size = size - new Vector2(10, 10) },
             MaterialOverride = Toon.Material(new Color(0.42f, 0.62f, 0.88f), 1f),
-            Position = new Vector3(-10, -0.01f, 25),
+            Position = at + new Vector3(0, -0.01f, 0),
         });
         return rug;
     }
@@ -294,13 +321,28 @@ public partial class Playroom : Node3D
             }
         }
 
-        // A second group on the outside of a slow corner.
-        (float from, float to) = track.Id == TrackId.Kitchen ? (452f, 488f) : (175f, 215f);
+        // A second group on the outside of a slow corner: hand-picked on the classics, the tightest corner otherwise.
+        float side = 1f;
+        (float from, float to) = (track.Code.IsClassic, track.Theme) switch
+        {
+            (true, TrackTheme.Kitchen) => (452f, 488f),
+            (true, _) => (175f, 215f),
+            _ => (0f, -1f),
+        };
+        if (!track.Code.IsClassic && _analysis.Corners.Count > 0)
+        {
+            TrackCorner tightest = _analysis.Corners.MinBy(c => c.MinRadius);
+            (from, to) = (tightest.Apex - 18f, tightest.Apex + 18f);
+            // The outside of a right-hander is on the left (negative lateral).
+            side = tightest.Direction > 0 ? 1f : -1f;
+        }
+
         for (float d = from; d <= to; d += 2.6f)
         {
+            if (NearRails(track, d) || track.Features.BridgeAt(track, d) != null) continue;
             (SVector2 p, SVector2 t) = track.SampleAt(d);
             var n = new SVector2(-t.Y, t.X);
-            AddSpectator(root, (p + n * outside).ToGodot());
+            AddSpectator(root, (p + n * (outside * side)).ToGodot());
         }
     }
 
@@ -349,10 +391,12 @@ public partial class Playroom : Node3D
 
     private void PlaceToy(Node3D parent, Track track, Func<Node3D> make, float radius, int attempts, bool near)
     {
+        // Toys spread over the track's area and a margin around it (the hand-made tracks are ~210 × 180 m).
+        SVector2 centre = _analysis.Center;
+        SVector2 half = _analysis.Size / 2f + new SVector2(near ? 45f : 125f);
         for (int i = 0; i < attempts; i++)
         {
-            float spanX = near ? 150f : 230f;
-            var pos = new SVector2(_rng.NextSingle() * spanX * 2f - spanX, 20f + _rng.NextSingle() * spanX * 1.7f - spanX * 0.85f);
+            var pos = centre + new SVector2((_rng.NextSingle() * 2f - 1f) * half.X, (_rng.NextSingle() * 2f - 1f) * half.Y);
             if (!IsFree(track, pos, radius)) continue;
 
             Node3D toy = make();
@@ -381,8 +425,7 @@ public partial class Playroom : Node3D
         if (new Vector2(pos.X - PodiumCenter.X, pos.Y - PodiumCenter.Z).Length() < 18f + radius) return false;
 
         // Keep the spectator stands along the start straight clear.
-        (SVector2 start, _) = track.SampleAt(0f);
-        return !(MathF.Abs(pos.X - start.X) < 60f && MathF.Abs(pos.Y - start.Y) < 22f);
+        return !(MathF.Abs(TrackFeatures.Delta(track, 0f, q.Distance)) < 60f && MathF.Abs(q.Lateral) < track.HalfWidth + 14f + radius);
     }
 
     private Color RandomToyColor() => ToyColors[_rng.Next(ToyColors.Length)];

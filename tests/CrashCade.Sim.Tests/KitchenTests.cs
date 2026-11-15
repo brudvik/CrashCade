@@ -27,7 +27,7 @@ public class KitchenTests
     public void Every_track_keeps_its_curves_wide_and_its_parts_apart(TrackId id)
     {
         Track track = TrackLayouts.Create(id);
-        Assert.Equal(id, track.Id);
+        Assert.Equal(TrackCode.Classic(id), track.Code);
         Vector2[] pts = track.Points.ToArray();
         int n = pts.Length;
         var along = new float[n];

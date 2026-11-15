@@ -46,6 +46,13 @@ public partial class Hud : CanvasLayer
 
     /// <summary>Back to the main menu from the results screen.</summary>
     public event Action? MenuRequested;
+
+    /// <summary>"Lagre banen" on the results screen of a generated track.</summary>
+    public event Action<TrackCode>? SaveTrackRequested;
+
+    /// <summary>Whether a track is among the player's saved ones (for the save button).</summary>
+    public Func<TrackCode, bool>? IsTrackSaved { get; set; }
+    private Button _saveTrack = null!;
     private Label _breakdown = null!;
     private Minimap _minimap = null!;
     private readonly Panel[] _giftSlots = new Panel[CarState.MaxItems];
@@ -109,11 +116,20 @@ public partial class Hud : CanvasLayer
 
     public void SetTrack(Track track)
     {
-        _trackId = track.Id;
+        _trackCode = track.Code;
         _minimap.SetTrack(track);
     }
 
-    private TrackId _trackId;
+    private TrackCode _trackCode;
+
+    /// <summary>A generated track can be saved from the results screen to drive it again; the button shows its code.</summary>
+    private void RefreshSaveTrack()
+    {
+        _saveTrack.Visible = !_trackCode.IsClassic;
+        bool saved = IsTrackSaved?.Invoke(_trackCode) ?? false;
+        _saveTrack.Text = saved ? Loc.F("Lagret: {0}", _trackCode) : Loc.F("★ Lagre {0}", _trackCode);
+        _saveTrack.Disabled = saved;
+    }
 
     public void UpdateFrom(IRaceView race, RaceCar player, IRaceSession session)
     {
@@ -514,6 +530,18 @@ public partial class Hud : CanvasLayer
         };
         buttons.AddChild(_toMenu);
 
+        // A generated track can be kept to drive again: on its own row, so the panel stays as wide as before.
+        var saveRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        layout.AddChild(saveRow);
+        _saveTrack = new Button { CustomMinimumSize = new Vector2(260, 40) };
+        _saveTrack.Pressed += () =>
+        {
+            GameAudio.Instance?.Click();
+            SaveTrackRequested?.Invoke(_trackCode);
+            RefreshSaveTrack();
+        };
+        saveRow.AddChild(_saveTrack);
+
         _resultsFooter = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart, LabelSettings = UiTheme.Shout(16, new Color(0.8f, 0.83f, 0.95f)) };
         layout.AddChild(_resultsFooter);
     }
@@ -555,8 +583,8 @@ public partial class Hud : CanvasLayer
         switch (race.Phase)
         {
             case RacePhase.Countdown when race.CountdownRemaining > 3f:
-                center = Loc.T(_trackId == TrackId.Kitchen ? "KJØKKENET" : "LEKEROMMET");
-                sub = Loc.T("Gjør deg klar!");
+                center = TrackNames.Shout(_trackCode);
+                sub = _trackCode.IsClassic ? Loc.T("Gjør deg klar!") : Loc.F("Bane {0} – gjør deg klar!", _trackCode);
                 color = UiTheme.Accent;
                 break;
             case RacePhase.Countdown:
@@ -634,6 +662,7 @@ public partial class Hud : CanvasLayer
         _resultsShown = true;
         Pop(_results, 1.08f);
         Callable.From(() => _rematch.GrabFocus()).CallDeferred();
+        RefreshSaveTrack();
 
         foreach (Node child in _resultsGrid.GetChildren()) child.QueueFree();
         foreach (Node child in _awards.GetChildren()) child.QueueFree();
@@ -730,8 +759,12 @@ public partial class Hud : CanvasLayer
     }
 
     /// <summary>Locks the results buttons while the pause menu is on top.</summary>
-    public void SetInteractive(bool interactive) =>
-        _resultButtons.FocusBehaviorRecursive = interactive ? Control.FocusBehaviorRecursiveEnum.Inherited : Control.FocusBehaviorRecursiveEnum.Disabled;
+    public void SetInteractive(bool interactive)
+    {
+        var focus = interactive ? Control.FocusBehaviorRecursiveEnum.Inherited : Control.FocusBehaviorRecursiveEnum.Disabled;
+        _resultButtons.FocusBehaviorRecursive = focus;
+        _saveTrack.FocusBehaviorRecursive = focus;
+    }
 
     /// <summary>The rematch button's text: next race, new championship, or ready / waiting online.</summary>
     private void UpdateRematchButton(IRaceSession session)

@@ -22,6 +22,9 @@ public static class TrackLayouts
         _ => Toybox(),
     };
 
+    /// <summary>The world a classic track is set in.</summary>
+    public static TrackTheme ThemeOf(TrackId id) => id == TrackId.Kitchen ? TrackTheme.Kitchen : TrackTheme.Playroom;
+
     /// <summary>A valid track id from a byte off the network (unknown numbers fall back to the first track).</summary>
     public static TrackId FromByte(byte value) => value < All.Length ? (TrackId)value : TrackId.Toybox;
 
@@ -34,7 +37,7 @@ public static class TrackLayouts
     public static Track Toybox()
     {
         Track track = ToyboxCircuit();
-        track.Id = TrackId.Toybox;
+        track.Code = TrackCode.Classic(TrackId.Toybox);
         track.Features = new TrackFeatures
         {
             ItemBoxRows =
@@ -103,7 +106,7 @@ public static class TrackLayouts
     public static Track Kitchen()
     {
         Track track = KitchenCircuit();
-        track.Id = TrackId.Kitchen;
+        track.Code = TrackCode.Classic(TrackId.Kitchen);
         track.Features = new TrackFeatures
         {
             ItemBoxRows =

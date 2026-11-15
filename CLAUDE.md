@@ -15,9 +15,25 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
 
 - `src/CrashCade.Sim` — pure C# simulation, **no Godot types** (uses `System.Numerics`). Car physics, track,
   collisions, laps, autopilot, `World` (fixed 60 Hz tick), `Race` (Classic Race rules).
-  Tracks: `TrackLayouts` builds each `TrackId` (Toybox = "Lekerommet", Kitchen = "Kjøkkenet"; the id is sent over the
-  network, so only append). Chosen in the main menu (`--track` to override in tests); the host's choice goes in `Lobby`
-  and `RaceStart`. `KitchenTests` checks every layout's curve radii (> 13 m) and spacing.
+  Tracks: a `Track` is control points + width + `TrackFeatures`, named by a `TrackCode` (`TrackCode.cs`): theme
+  letter + version + 30-bit seed, written `K1-7KQ2MX`. Version 0 = a hand-made classic from `TrackLayouts` (seed =
+  `TrackId`: Toybox = "Lekerommet", Kitchen = "Kjøkkenet"; only append), version ≥ 1 = `TrackGenerator`.
+  `TrackTheme` (Playroom/Kitchen, only append) decides scenery and which features the generator uses.
+  `TrackCatalog.Create(code)` builds either kind. `TrackSelection` is the host's choice: `Fixed` (classic or code) or
+  `Random` (a new track of the theme every race; `Next` is the coming one, shown in the lobby). Menu choices: the two
+  classics, random playroom/kitchen, or a typed code; saved codes live in `ClientSettings.SavedTracks` ("★ Lagre" on
+  the results screen). `--track toybox|kitchen|random-playroom|random-kitchen|CODE` overrides (`TrackSelection.Parse`).
+  `TrackGenerator` (deterministic `TrackRandom`, never `System.Random`): star-shaped loop of 10–16 points with
+  wobble and dents → scale to 620–740 m → `Relax` eases too-tight bends → start inserted mid longest straight →
+  `FeaturePlacer` puts features by rules from the classics (rows at 28 m and ~half way, exit pads on the inside line,
+  ramp with a pad lined up before it, narrowing on a straight, crossing where the rails stay clear, bridge ≥ 190 m
+  in with a pad before it, butter inside / syrup outside corners, ball ranges) → `TrackValidator` (curve radius
+  > 13 m, parts ≥ 35 m apart, grid on a straight, no overlapping features, rails clear); a failed attempt tries the
+  next one from the same seed (~2 attempts, a few ms). **Changing the generator output breaks saved codes:** bump
+  `TrackGenerator.Version` and the fingerprints in `TrackGeneratorTests.Saved_codes_keep_giving_the_same_track`.
+  `TrackAnalysis` (curvature, straights, corners, bounds, open infield spot) is shared by generator and scenery.
+  `TrackGeneratorTests` fuzz hundreds of seeds (validity, must-have features, bots finish, bridge falls on par with
+  the classic kitchen). `tools/TrackGallery` draws many tracks to an HTML page (`--stats` prints rejection reasons).
   Gameplay: `TrackFeatures` (boost pads, narrowings, ramps, gift-box rows, train crossing, ball ranges, bridges with
   no rails — off the deck the car falls in (`CarState.FallTime`, negative `Height`) and is put back — and butter/syrup
   `SurfacePatch`es; placed in `TrackLayouts`), `Hazards` (train + ball schedule from race time and a seed), `Items` (marbles, butter, rubber ball, soap bubble, spring, turbo, joker;
@@ -56,7 +72,8 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   `UiTheme.Shared` to each top-level Control on a CanvasLayer.
 - World: `Playroom` ("Lekerommet": wooden floor shader, rug, toys, spectators, bunting, start gantry with lights,
   podium; `PlayroomKitchen.cs` swaps in the tiled floor and giant food for the Kitchen, Main rebuilds it when the
-  track changes and `Playroom.PodiumCenter` follows), `TrackBuilder` (road mat + toy-block rails, none over a bridge),
+  track changes and `Playroom.PodiumCenter` follows; classics keep their hand-placed podium, rug and second
+  spectator group, generated tracks get them from `TrackAnalysis`; toys are seeded by the track code), `TrackBuilder` (road mat + toy-block rails, none over a bridge),
   `TrackProps` (boost pads, narrowing blocks, book ramp, gift boxes, rail crossing + train, beach ball, marbles;
   `TrackPropsKitchen.cs`: ruler bridge over spaghetti, butter, syrup, cutting board, sugar cubes, orange — animated from `IRaceSession.World`), `CarVisual` (car with a face, squash/stretch, impact
   detection from velocity changes), `Effects` (comic shouts, sparks, confetti, `SkidMarks`, `SpeedLines`),
@@ -97,7 +114,8 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   `--join ADDRESS`, `--name NAME`, `--ready`, `--autopilot`, `--screenshots DIR`.
 - Two-instance online check: headless host `--headless --path game -- --host --name Vert --ready --autopilot`
   plus a windowed client `-- --join 127.0.0.1 --name Gjest --ready --autopilot --screenshots <dir>`.
-- Dedicated server: `dotnet run --project src/CrashCade.Server -- --port 7777 [--track kitchen]`
+- Dedicated server: `dotnet run --project src/CrashCade.Server -- --port 7777 [--track kitchen|random-kitchen|K1-7KQ2MX]`
+- Track gallery: `dotnet run --project tools/TrackGallery -- --count 48 --out tracks.html [CODE ...]`
 - Windows build for friends: `powershell -ExecutionPolicy Bypass -File tools/export-windows.ps1` → `export/CrashCade-windows.zip`
   (needs Godot export templates in `%APPDATA%\Godot\export_templates\4.7.2.stable.mono`).
 - Steam can't be tested between two processes on one account (P2P to yourself across processes hangs), but
@@ -114,7 +132,9 @@ Friends play remotely, and the game must not depend on servers the author runs.
 - MVP netcode: each client is authoritative for its own car; the host owns the `Race` (phases, laps, results, later power-ups).
   Remote cars are interpolated ~100 ms behind. Sends are 60 Hz; the render clock is corrected gently
   (see `RaceClient.AdvanceRenderClock`) — aggressive correction caused visible stutter.
-- Bump `Protocol.Version` whenever a message layout changes (now 9).
+- Bump `Protocol.Version` whenever a message layout changes (now 10).
+- The host sends the whole track in `RaceStart` (`WriteTrack`: code, width, control points, every feature), not just
+  its code, so players never depend on having the same generator version; `Lobby` carries the `TrackSelection`.
 - Train and ball need no messages: every game computes them from `World.HazardTime` (the host's race clock) and
   the seed sent in `RaceStart`. Gift boxes and item rolls are local to each game. Dropped marbles and butter
   (`MessageType.ItemDrop`, a `MarblePatch` with a `DropKind`) and rubber balls (`MessageType.BallThrown`) go player →

@@ -40,27 +40,56 @@ public readonly record struct SeriesInfo(int Race, int Length, bool Over);
 /// <summary>A local race against bots. No network involved.</summary>
 public sealed class OfflineSession : IRaceSession
 {
-    private readonly Race _race;
     private readonly Championship _series;
+    private readonly int _laps;
+    private readonly string _playerName;
+    private readonly Func<int, string?>? _botNames;
+    private readonly BotDifficulty _difficulty;
+    private readonly CarLook _look;
+    private readonly int? _fixedSeed;
+    private TrackSelection _tracks;
+    private Race _race;
     private bool _recorded;
 
     /// <param name="seed">Train and ball schedule; random if null.</param>
     /// <param name="botNames">Name for each bot by index (null or empty: the fallback name).</param>
+    /// <param name="tracks">Which track to drive; with <see cref="TrackSource.Random"/> a new one every race.</param>
     public OfflineSession(string playerName, CarParams parameters, int laps = 3, int? seed = null, Func<int, string?>? botNames = null,
-        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1, TrackId track = TrackId.Toybox, CarLook look = default)
+        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1, TrackSelection? tracks = null, CarLook look = default)
     {
         _series = new Championship(seriesLength);
-        _race = new Race(TrackLayouts.Create(track), new RaceSettings { Laps = laps }, seed ?? Random.Shared.Next());
+        _laps = laps;
+        _playerName = playerName;
+        _botNames = botNames;
+        _difficulty = difficulty;
+        _look = look;
+        _fixedSeed = seed;
+        _tracks = tracks ?? TrackSelection.Fixed(TrackCode.Classic(TrackId.Toybox));
         LocalParams = parameters;
-        LocalCar = _race.AddCar(playerName, parameters);
-        LocalCar.Look = look;
-        var freeColors = new Queue<byte>(Enumerable.Range(0, CarLook.ColorCount).Select(c => (byte)c).Where(c => c != look.Color));
+        _race = null!;
+        LocalCar = null!;
+        NewRace();
+    }
+
+    /// <summary>A fresh race on the next track, with the same player and bots.</summary>
+    private void NewRace()
+    {
+        _race = new Race(TrackCatalog.Create(_tracks.Next), new RaceSettings { Laps = _laps }, _fixedSeed ?? Random.Shared.Next());
+        _tracks = _tracks.Advance();
+        LocalCar = _race.AddCar(_playerName, LocalParams);
+        LocalCar.Look = _look;
+        var freeColors = new Queue<byte>(Enumerable.Range(0, CarLook.ColorCount).Select(c => (byte)c).Where(c => c != _look.Color));
         for (int i = 0; i < 3; i++)
         {
-            RaceCar bot = _race.AddCar(BotRoster.NameOf(i, botNames), parameters, isBot: true, BotRoster.Profiles[i], BotSkill.For(difficulty));
+            RaceCar bot = _race.AddCar(BotRoster.NameOf(i, _botNames), LocalParams, isBot: true, BotRoster.Profiles[i], BotSkill.For(_difficulty));
             bot.Look = new CarLook(freeColors.Dequeue(), CarLook.BotHat(i));
         }
+
+        RaceGeneration++;
     }
+
+    /// <summary>The track the next race will be driven on.</summary>
+    public TrackCode NextTrack => _tracks.Next;
 
     public Track Track => _race.World.Track;
     public World World => _race.World;
@@ -68,9 +97,9 @@ public sealed class OfflineSession : IRaceSession
     public SeriesInfo Series => new(_recorded ? _series.RacesDone : _series.CurrentRace, _series.Length, _series.Over);
     public IRaceView View => _race;
     public IReadOnlyList<RaceCar> Cars => _race.Cars;
-    public RaceCar LocalCar { get; }
+    public RaceCar LocalCar { get; private set; }
     public CarParams LocalParams { get; }
-    public int RaceGeneration => 1;
+    public int RaceGeneration { get; private set; }
 
     public CarState GetRenderState(RaceCar car, float alpha) => CarState.Lerp(car.PreviousState, car.State, alpha);
 
@@ -100,7 +129,8 @@ public sealed class OfflineSession : IRaceSession
     {
         if (_race.Phase != RacePhase.Finished) return;
         if (_series.Over) _series.Restart(_series.Length);
-        _race.Restart();
+        if (_tracks.Source == TrackSource.Random) NewRace();
+        else _race.Restart();
         _recorded = false;
         foreach (RaceCar car in _race.Cars)
         {

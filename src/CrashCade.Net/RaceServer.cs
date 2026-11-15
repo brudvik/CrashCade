@@ -13,8 +13,11 @@ public sealed class ServerOptions
     /// <summary>The car everyone drives. The host's tuning panel edits this; changes apply from the next race.</summary>
     public CarParams CarParams = new();
 
-    /// <summary>The track the host chose. Sent with every race start; every game builds the same track from it.</summary>
-    public TrackId Track = TrackId.Toybox;
+    /// <summary>
+    /// How the host picks tracks: one fixed track, or a new generated one for every race. The whole track is
+    /// sent with every race start, so every game drives exactly the host's track.
+    /// </summary>
+    public TrackSelection Track = TrackSelection.Fixed(TrackCode.Classic(TrackId.Toybox));
 
     /// <summary>
     /// Bot names the host chose, by bot index. Only these are sent; a bot without one is sent nameless and
@@ -338,7 +341,8 @@ public sealed class RaceServer : IDisposable
     {
         _raceId++;
         int seed = Random.Shared.Next();
-        var race = new Race(TrackLayouts.Create(_options.Track), new RaceSettings { Laps = _options.Laps }, seed);
+        var race = new Race(TrackCatalog.Create(_options.Track.Next), new RaceSettings { Laps = _options.Laps }, seed);
+        _options.Track = _options.Track.Advance();
         CarParams parameters = _options.CarParams.Clone();
         var looks = new List<CarLook>();
         var owners = new List<byte>();
@@ -392,7 +396,7 @@ public sealed class RaceServer : IDisposable
         ByteWriter w = _writer.Begin(MessageType.RaceStart);
         w.WriteInt(_raceId);
         w.WriteInt(seed);
-        w.WriteByte((byte)race.World.Track.Id);
+        w.WriteTrack(race.World.Track);
         w.WriteByte((byte)_series.CurrentRace);
         w.WriteByte((byte)_series.Length);
         w.WriteByte((byte)race.Settings.Laps);
@@ -454,7 +458,8 @@ public sealed class RaceServer : IDisposable
         w.WriteByte((byte)_options.BotDifficulty);
         w.WriteByte((byte)_options.CatchUpLevel);
         w.WriteByte((byte)_options.SeriesLength);
-        w.WriteByte((byte)_options.Track);
+        w.WriteByte((byte)_options.Track.Source);
+        w.WriteTrackCode(_options.Track.Next);
         w.WriteByte((byte)players.Count);
         foreach (Player player in players)
         {

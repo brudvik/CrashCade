@@ -57,7 +57,7 @@ public partial class TrackProps : Node3D
         _lampOff = Toon.Material(new Color(0.25f, 0.08f, 0.08f), 0.4f);
         _lampOn = Toon.Glow(new Color(1f, 0.15f, 0.1f), 4f);
 
-        bool kitchen = track.Id == TrackId.Kitchen;
+        bool kitchen = track.Theme == TrackTheme.Kitchen;
         _blockColors = kitchen ? SugarColors : BlockColors;
         TrackFeatures features = track.Features;
         foreach (BoostPad pad in features.BoostPads) AddChild(BoostPadMesh(pad));

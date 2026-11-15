@@ -83,6 +83,7 @@ public static class AutoPilot
     {
         BotProfile bot = cruise ? car.Bot with { Throttle = 0.75f } : car.Bot;
         CarInput input = Drive(car.State, world.Track, car.TrackHint, bot);
+        if (Unstick(car, world.Track, input) is { } backOut) return backOut;
 
         // No dodging near a bridge: a swerve there ends in the food.
         bool nearBridge = world.Track.Features.BridgeAt(world.Track, car.State.TrackDistance + 15f) != null
@@ -117,6 +118,33 @@ public static class AutoPilot
         }
 
         return input;
+    }
+
+    /// <summary>
+    /// After a spin a bot can end up nose against a wall, facing far from the way on, where driving forwards
+    /// only pushes it into the wall. Stuck like that for half a second, it backs out for a second, steering the
+    /// other way so the nose swings round.
+    /// </summary>
+    private static CarInput? Unstick(RaceCar car, Track track, CarInput forward)
+    {
+        if (car.BotReverseTime > 0f)
+        {
+            car.BotReverseTime -= World.TickDelta;
+            return new CarInput(0f, 1f, -MathF.Sign(forward.Steer), false, false);
+        }
+
+        CarState s = car.State;
+        (float wallMin, float wallMax, _, _) = track.Features.WallsAt(track, s.TrackDistance);
+        bool atWall = s.Lateral < wallMin + 2.5f || s.Lateral > wallMax - 2.5f;
+        (_, Vector2 tangent) = track.SampleAt(s.TrackDistance);
+        bool facingAway = Vector2.Dot(s.Forward, tangent) < 0.5f;
+        bool stuck = atWall && facingAway && s.Velocity.Length() < 2f && !s.Airborne && !s.Falling;
+        car.BotStuckTime = stuck ? car.BotStuckTime + World.TickDelta : 0f;
+        if (car.BotStuckTime < 0.5f) return null;
+
+        car.BotStuckTime = 0f;
+        car.BotReverseTime = 1.1f;
+        return new CarInput(0f, 1f, -MathF.Sign(forward.Steer), false, false);
     }
 
     /// <summary>

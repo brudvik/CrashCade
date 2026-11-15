@@ -9,10 +9,10 @@ public class NetTests
     /// <summary>A host and some players wired together in memory.</summary>
     private sealed class Setup : IDisposable
     {
-        public Setup(int players, int laps = 3, bool bots = false, TrackId track = TrackId.Toybox)
+        public Setup(int players, int laps = 3, bool bots = false, TrackId track = TrackId.Toybox, TrackSelection? tracks = null)
         {
             var transport = new LoopbackServerTransport();
-            Server = new RaceServer(transport, new ServerOptions { Laps = laps, FillWithBots = bots, Track = track });
+            Server = new RaceServer(transport, new ServerOptions { Laps = laps, FillWithBots = bots, Track = tracks ?? TrackSelection.Fixed(TrackCode.Classic(track)) });
             for (int i = 0; i < players; i++) Clients.Add(new RaceClient(transport.CreateClient(), $"Spiller{i}"));
         }
 
@@ -56,12 +56,36 @@ public class NetTests
     {
         using var s = new Setup(players: 2, track: TrackId.Kitchen);
         s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
-        Assert.All(s.Clients, c => Assert.Equal(TrackId.Kitchen, c.HostTrack));
+        Assert.All(s.Clients, c => Assert.Equal(TrackCode.Classic(TrackId.Kitchen), c.HostTrack.Next));
 
         s.AllReady();
         s.TickUntil(() => s.Clients.All(c => c.Track != null));
-        Assert.All(s.Clients, c => Assert.Equal(TrackId.Kitchen, c.Track!.Id));
+        Assert.All(s.Clients, c => Assert.Equal(TrackCode.Classic(TrackId.Kitchen), c.Track!.Code));
         Assert.All(s.Clients, c => Assert.Single(c.Track!.Features.Bridges));
+    }
+
+    [Fact]
+    public void Random_tracks_reach_every_player_whole_and_change_every_race()
+    {
+        using var s = new Setup(players: 2, laps: 1, tracks: TrackSelection.RandomOf(TrackTheme.Kitchen, new Random(5)));
+        s.TickUntil(() => s.Clients.All(c => c.Players.Count == 2));
+        TrackCode announced = s.Clients[0].HostTrack.Next;
+        Assert.Equal(TrackSource.Random, s.Clients[0].HostTrack.Source);
+        Assert.False(announced.IsClassic);
+
+        s.AllReady();
+        s.TickUntil(() => s.Clients.All(c => c.Track != null));
+        Track expected = TrackCatalog.Create(announced);
+        foreach (RaceClient c in s.Clients)
+        {
+            Assert.Equal(announced, c.Track!.Code);
+            Assert.Equal(expected.ControlPoints, c.Track.ControlPoints);
+            Assert.Equal(expected.Length, c.Track.Length, 3);
+            Assert.Equal(expected.Features.Bridges, c.Track.Features.Bridges);
+        }
+
+        // The lobby already shows the next one.
+        s.TickUntil(() => s.Clients[0].HostTrack.Next != announced);
     }
 
     [Fact]

@@ -31,7 +31,14 @@ public partial class Main : Node3D
     private Track _menuTrack = null!;
     private RaceVisuals _visuals = null!;
     private Playroom _playroom = null!;
-    private TrackId _sceneTrack;
+    private TrackCode _sceneTrack;
+
+    /// <summary>The random track coming up for "Tilfeldig lekerom/kjøkken" (rolled again after each start and with "Ny").</summary>
+    private TrackCode? _randomPreview;
+
+    /// <summary>A track from <c>--track</c> (parsed once: a random choice must not reroll every frame).</summary>
+    private TrackSelection? _argTracks;
+    private bool _argTracksRead;
     private bool _autoDrifting;
     private Effects _effects = null!;
     private SpeedLines _speedLines = null!;
@@ -93,7 +100,7 @@ public partial class Main : Node3D
 
         AddChild(CreateEnvironment());
         AddChild(CreateSun());
-        ShowTrack(SelectedTrack());
+        ShowTrack(SelectedTracks().Next);
 
         _effects = new Effects { Name = "Effects" };
         AddChild(_effects);
@@ -264,7 +271,7 @@ public partial class Main : Node3D
         else
         {
             // The menu shows the track you picked; a lobby shows the host's.
-            ShowTrack(_client is { Players.Count: > 0 } ? _client.HostTrack : SelectedTrack());
+            ShowTrack(_client is { Players.Count: > 0 } ? _client.HostTrack.Next : SelectedTracks().Next);
             if (_lobby.Visible && _client != null) _lobby.UpdateFrom(_client, HostInfo(), _steamLobby?.RoomCode, _server != null && _steamLobby?.CurrentLobby != null);
             ShowcaseCamera((float)delta);
         }
@@ -287,7 +294,7 @@ public partial class Main : Node3D
         _showcase.Clear();
         if (session.Track is { } raceTrack)
         {
-            ShowTrack(raceTrack.Id);
+            ShowTrack(raceTrack);
             _hud.SetTrack(raceTrack);
         }
 
@@ -373,6 +380,8 @@ public partial class Main : Node3D
         _hud.SetTrack(_menuTrack);
         _hud.RematchRequested += () => _session?.RequestRematch();
         _hud.MenuRequested += () => Leave(null);
+        _hud.SaveTrackRequested += SaveTrack;
+        _hud.IsTrackSaved = IsSaved;
     }
 
     private void CreateMenu()
@@ -401,11 +410,31 @@ public partial class Main : Node3D
             _settings.Hat = (int)look.Hat;
             _settings.Save();
         };
-        _menu.TrackChanged += track =>
+        _menu.TrackChanged += choice =>
         {
-            _settings.Track = track;
+            _settings.Track = choice;
             _settings.Save();
+            RefreshMenuTrack();
         };
+        _menu.TrackCodeEdited += text =>
+        {
+            _settings.TrackCode = text.Trim().ToUpperInvariant();
+            _settings.Save();
+            RefreshMenuTrack();
+        };
+        _menu.NewTrackRequested += RollNewTrack;
+        _menu.SaveTrackRequested += () =>
+        {
+            if (TrackChoice() >= 2) SaveTrack(SelectedTracks().Next);
+        };
+        _menu.SavedTrackPicked += code =>
+        {
+            _settings.Track = MainMenu.CodeChoice;
+            _settings.TrackCode = code;
+            _settings.Save();
+            RefreshMenuTrack();
+        };
+        RefreshMenuTrack();
         _menu.SeriesLengthChanged += length =>
         {
             _settings.SeriesLength = length;
@@ -816,7 +845,8 @@ public partial class Main : Node3D
         int laps = int.TryParse(ArgValue("--laps"), out int l) ? Math.Clamp(l, 1, 20) : 3;
         int? seed = int.TryParse(ArgValue("--seed"), out int s) ? s : null;
         ApplyCatchUp();
-        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength(), SelectedTrack(), _settings.Look);
+        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength(), SelectedTracks(), _settings.Look);
+        TrackStarted();
     }
 
     /// <summary>
@@ -853,11 +883,12 @@ public partial class Main : Node3D
             }, error => _steamNote = JoinLines(ipNote, error));
         }
 
-        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength(), Track = SelectedTrack(),
+        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength(), Track = SelectedTracks(),
             CatchUpLevel = (CatchUpLevel)Math.Clamp(_settings.CatchUp, 0, 2) });
         _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName(), _settings.Look) { BotNames = BotName };
         _session = _client;
         _menu.SetStatus("");
+        TrackStarted();
     }
 
     private static string JoinLines(string? first, string second) => first == null ? second : $"{first}\n{second}";
@@ -1049,17 +1080,113 @@ public partial class Main : Node3D
 
     private int SeriesLength() => _settings.SeriesLength is 1 or 3 or 5 ? _settings.SeriesLength : 3;
 
-    /// <summary>The track from the menu, or from <c>--track kitchen|toybox</c> (for tests, not saved).</summary>
-    private TrackId SelectedTrack() => ArgValue("--track") is { } arg && Enum.TryParse(arg, ignoreCase: true, out TrackId id)
-        ? id
-        : TrackLayouts.FromByte((byte)Math.Clamp(_settings.Track, 0, 255));
+    /// <summary>The menu's track choice (see <see cref="ClientSettings.Track"/>).</summary>
+    private int TrackChoice() => Math.Clamp(_settings.Track, 0, MainMenu.CodeChoice);
 
-    /// <summary>Builds the scenery for a track (the playroom or the kitchen) unless it is already showing.</summary>
-    private void ShowTrack(TrackId id)
+    /// <summary>
+    /// The tracks from the menu: a classic, a random one per race (starting with <see cref="_randomPreview"/>) or a
+    /// typed code; or from <c>--track toybox|kitchen|random-playroom|random-kitchen|CODE</c> (for tests, not saved).
+    /// </summary>
+    private TrackSelection SelectedTracks()
     {
-        if (_playroom != null && id == _sceneTrack) return;
-        _sceneTrack = id;
-        _menuTrack = TrackLayouts.Create(id);
+        if (!_argTracksRead)
+        {
+            _argTracksRead = true;
+            _argTracks = ArgValue("--track") is { } arg ? TrackSelection.Parse(arg) : null;
+        }
+
+        if (_argTracks is { } fromArgs) return fromArgs;
+        int choice = TrackChoice();
+        switch (choice)
+        {
+            case 2 or 3:
+                TrackTheme theme = choice == 3 ? TrackTheme.Kitchen : TrackTheme.Playroom;
+                if (_randomPreview is not { } preview || preview.Theme != theme) _randomPreview = TrackCode.Random(theme);
+                return new TrackSelection(TrackSource.Random, _randomPreview.Value);
+            case MainMenu.CodeChoice:
+                return TrackCode.TryParse(_settings.TrackCode, out TrackCode? code) && TrackCatalog.CanBuild(code.Value)
+                    ? TrackSelection.Fixed(code.Value)
+                    : TrackSelection.Fixed(TrackCode.Classic(TrackId.Toybox));
+            default:
+                return TrackSelection.Fixed(TrackCode.Classic((TrackId)choice));
+        }
+    }
+
+    /// <summary>A race has been started on the coming random track: the menu gets a fresh one for next time.</summary>
+    private void TrackStarted()
+    {
+        if (TrackChoice() is 2 or 3) _randomPreview = null;
+        _argTracks = _argTracks?.Advance();
+        RefreshMenuTrack();
+    }
+
+    /// <summary>"Ny": another random track of the same theme (for a typed code: replaces it).</summary>
+    private void RollNewTrack()
+    {
+        int choice = TrackChoice();
+        if (choice is 2 or 3)
+        {
+            _randomPreview = TrackCode.Random(choice == 3 ? TrackTheme.Kitchen : TrackTheme.Playroom);
+        }
+        else if (choice == MainMenu.CodeChoice)
+        {
+            TrackTheme theme = TrackCode.TryParse(_settings.TrackCode, out TrackCode? current) ? current.Value.Theme : TrackTheme.Playroom;
+            _settings.TrackCode = TrackCode.Random(theme).ToString();
+            _settings.Save();
+        }
+
+        RefreshMenuTrack();
+    }
+
+    private bool IsSaved(TrackCode code) => _settings.SavedTracks.Contains(code.ToString());
+
+    /// <summary>Keeps a generated track's code to drive it again (newest first).</summary>
+    private void SaveTrack(TrackCode code)
+    {
+        if (code.IsClassic) return;
+        string text = code.ToString();
+        _settings.SavedTracks.Remove(text);
+        _settings.SavedTracks.Insert(0, text);
+        int extra = _settings.SavedTracks.Count - ClientSettings.MaxSavedTracks;
+        if (extra > 0) _settings.SavedTracks.RemoveRange(ClientSettings.MaxSavedTracks, extra);
+        _settings.Save();
+        RefreshMenuTrack();
+    }
+
+    /// <summary>Shows the track choice, the code of the coming track and the saved tracks in the menu.</summary>
+    private void RefreshMenuTrack()
+    {
+        int choice = TrackChoice();
+        TrackSelection selection = SelectedTracks();
+        string code = choice == MainMenu.CodeChoice ? _settings.TrackCode ?? "" : choice >= 2 ? selection.Next.ToString() : "";
+        bool saved = TrackCode.TryParse(code, out TrackCode? parsed) && IsSaved(parsed.Value);
+        var list = new List<(string, string)>();
+        foreach (string text in _settings.SavedTracks)
+        {
+            if (TrackCode.TryParse(text, out TrackCode? savedCode)) list.Add((text, TrackNames.Of(savedCode.Value)));
+        }
+
+        _menu.ShowTrack(choice, code, editable: choice == MainMenu.CodeChoice, saved, list);
+    }
+
+    /// <summary>Builds the scenery for a track code (the menu, a lobby) unless it is already showing.</summary>
+    private void ShowTrack(TrackCode code)
+    {
+        if (_playroom != null && code == _sceneTrack) return;
+        BuildScene(TrackCatalog.Create(code), code);
+    }
+
+    /// <summary>Builds the scenery around the race's own track (online: the one the host sent) unless it is already showing.</summary>
+    private void ShowTrack(Track track)
+    {
+        if (_playroom != null && track.Code == _sceneTrack && MathF.Abs(track.Length - _menuTrack.Length) < 0.01f) return;
+        BuildScene(track, track.Code);
+    }
+
+    private void BuildScene(Track track, TrackCode code)
+    {
+        _sceneTrack = code;
+        _menuTrack = track;
         if (_playroom != null)
         {
             RemoveChild(_playroom);
