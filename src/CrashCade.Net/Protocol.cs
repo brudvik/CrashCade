@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 5;
+    public const ushort Version = 6;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;
@@ -32,6 +32,9 @@ public enum MessageType : byte
 
     // Both ways: marbles dropped (player → host → everyone else).
     ItemDrop = 6,
+
+    // Player → host: style points earned in the player's own game.
+    ScoreEvent = 7,
 
     // Host → player
     Welcome = 10,
@@ -272,6 +275,33 @@ public static class Codec
         float lifetime = Math.Clamp(r.ReadFloat(), 0f, 30f);
         if (float.IsNaN(position.X) || float.IsNaN(position.Y)) throw new InvalidDataException("Bad drop position.");
         return (id, owner, position, radius, lifetime);
+    }
+
+    /// <summary>A car's points this race and in the championship (style points to a quarter point).</summary>
+    public static void WriteScore(this ByteWriter w, RaceCar car)
+    {
+        ScoreSheet s = car.Score;
+        foreach (float points in s.Points) w.WriteByte((byte)Math.Clamp((int)MathF.Round(points * 4f), 0, 255));
+        w.WriteByte((byte)Math.Clamp(s.Placement, 0, 255));
+        w.WriteByte((byte)((s.Joker ? 1 : 0) | (s.DidNotFinish ? 2 : 0)));
+        w.WriteFloat(car.SeriesTotal);
+    }
+
+    public static void SkipScore(this ByteReader r)
+    {
+        for (int i = 0; i < ScoreRules.KindCount + 2; i++) r.ReadByte();
+        r.ReadFloat();
+    }
+
+    public static void ReadScore(this ByteReader r, RaceCar car)
+    {
+        ScoreSheet s = car.Score;
+        for (int i = 0; i < s.Points.Length; i++) s.Points[i] = r.ReadByte() / 4f;
+        s.Placement = r.ReadByte();
+        byte flags = r.ReadByte();
+        s.Joker = (flags & 1) != 0;
+        s.DidNotFinish = (flags & 2) != 0;
+        car.SeriesTotal = Math.Clamp(r.ReadFloat(), 0f, 10000f);
     }
 
     /// <summary>The host's car tuning, so everyone in the race drives the same car.</summary>

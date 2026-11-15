@@ -154,6 +154,13 @@ public partial class GameAudio : Node
     public void TrainHorn(Vector3 position) => PlayAt(_horn, position, -2f);
     public void Marbles(Vector3 position) => PlayAt(_rattle, position, -3f, 0.9f + _rng.NextSingle() * 0.2f);
     public void Spring(Vector3 position) => PlayAt(_boing, position, -1f, 0.75f);
+    /// <summary>The logo slamming in: a crash and a springy boing.</summary>
+    public void IntroHit()
+    {
+        Play2D(_crash, -4f, 1.1f);
+        Play2D(_boing, -6f, 0.9f);
+    }
+
     public void Pickup() => Play2D(_pickup, -6f);
     public void BallHit(Vector3 position) => PlayAt(_boing, position, 0f, 0.55f);
 

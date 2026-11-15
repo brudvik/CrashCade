@@ -17,6 +17,9 @@ public interface IRaceSession : IDisposable
     /// <summary>The local simulation: track features, train, ball, gift boxes and marbles. Null before a race exists.</summary>
     World? World { get; }
 
+    /// <summary>Which race of the championship this is, how many there are, and whether the series is decided.</summary>
+    SeriesInfo Series { get; }
+
     /// <summary>Changes whenever a new set of cars is created, so the screen knows to rebuild its car models.</summary>
     int RaceGeneration { get; }
 
@@ -34,23 +37,34 @@ public interface IRaceSession : IDisposable
     void RequestRematch();
 }
 
+public readonly record struct SeriesInfo(int Race, int Length, bool Over);
+
 /// <summary>A local race against bots. No network involved.</summary>
 public sealed class OfflineSession : IRaceSession
 {
     private readonly Race _race;
+    private readonly Championship _series;
+    private bool _recorded;
 
     /// <param name="seed">Train and ball schedule; random if null.</param>
     /// <param name="botNames">Name for each bot by index (null or empty: the fallback name).</param>
-    public OfflineSession(string playerName, CarParams parameters, int laps = 3, int? seed = null, Func<int, string?>? botNames = null)
+    public OfflineSession(string playerName, CarParams parameters, int laps = 3, int? seed = null, Func<int, string?>? botNames = null,
+        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1)
     {
+        _series = new Championship(seriesLength);
         _race = new Race(TrackLayouts.Toybox(), new RaceSettings { Laps = laps }, seed ?? Random.Shared.Next());
         LocalParams = parameters;
         LocalCar = _race.AddCar(playerName, parameters);
-        for (int i = 0; i < 3; i++) _race.AddCar(BotRoster.NameOf(i, botNames), parameters, isBot: true, BotRoster.Profiles[i]);
+        for (int i = 0; i < 3; i++)
+        {
+            _race.AddCar(BotRoster.NameOf(i, botNames), parameters, isBot: true, BotRoster.Profiles[i], BotSkill.For(difficulty));
+        }
     }
 
     public Track Track => _race.World.Track;
     public World World => _race.World;
+    /// <summary>The race being driven, or the one just finished while its results show.</summary>
+    public SeriesInfo Series => new(_recorded ? _series.RacesDone : _series.CurrentRace, _series.Length, _series.Over);
     public IRaceView View => _race;
     public IReadOnlyList<RaceCar> Cars => _race.Cars;
     public RaceCar LocalCar { get; }
@@ -73,11 +87,28 @@ public sealed class OfflineSession : IRaceSession
         }
 
         _race.Step();
+
+        if (_race.Phase == RacePhase.Finished && !_recorded)
+        {
+            _recorded = true;
+            _series.Record(_race.Cars.Select(c => (c.Id, c.Score)));
+            foreach (RaceCar car in _race.Cars) car.SeriesTotal = _series.TotalOf(car.Id);
+        }
     }
 
+    /// <summary>The next race of the championship, or a new championship once it is decided.</summary>
     public void RequestRematch()
     {
-        if (_race.Phase == RacePhase.Finished) _race.Restart();
+        if (_race.Phase != RacePhase.Finished) return;
+        if (_series.Over) _series.Restart(_series.Length);
+        _race.Restart();
+        _recorded = false;
+        foreach (RaceCar car in _race.Cars)
+        {
+            car.JokerAllowed = _series.JokerAllowed(car.Id);
+            car.JokerCooldown = _series.JokerCooldown(car.Id);
+            car.SeriesTotal = _series.TotalOf(car.Id);
+        }
     }
 
     public void Dispose()

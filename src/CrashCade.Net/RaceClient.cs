@@ -66,6 +66,7 @@ public sealed class RaceClient : IRaceSession
     // IRaceSession
     public Track? Track => _world?.Track;
     public World? World => _world;
+    public SeriesInfo Series { get; private set; } = new(1, 1, false);
     public IRaceView? View => _world != null ? _view : null;
     public IReadOnlyList<RaceCar> Cars => _world?.Cars ?? (IReadOnlyList<RaceCar>)[];
     public RaceCar? LocalCar => _local;
@@ -121,6 +122,15 @@ public sealed class RaceClient : IRaceSession
         _local.Input = localInput;
         _world.HazardTime = phase == RacePhase.Racing ? _view.RaceTime : -1f;
         _world.Step();
+
+        foreach (ScoreEvent e in _world.ScoreEvents)
+        {
+            ByteWriter scoreMessage = _writer.Begin(MessageType.ScoreEvent);
+            scoreMessage.WriteInt(_raceId);
+            scoreMessage.WriteByte((byte)e.ScorerId);
+            scoreMessage.WriteByte((byte)e.Kind);
+            _transport.Send(scoreMessage.Buffer, scoreMessage.Length, Delivery.Reliable);
+        }
 
         foreach (MarblePatch drop in _world.NewDrops)
         {
@@ -216,6 +226,8 @@ public sealed class RaceClient : IRaceSession
     {
         int raceId = r.ReadInt();
         int seed = r.ReadInt();
+        int seriesRace = r.ReadByte();
+        int seriesLength = r.ReadByte();
         int laps = r.ReadByte();
         float countdown = r.ReadFloat();
         CarParams parameters = r.ReadCarParams();
@@ -228,6 +240,7 @@ public sealed class RaceClient : IRaceSession
         for (int i = 0; i < count; i++)
         {
             string name = r.ReadString();
+            int jokerCooldown = r.ReadByte();
             colors[i] = r.ReadByte();
             byte owner = r.ReadByte();
             if (owner == 0 && name.Length == 0) name = BotRoster.NameOf(bots, BotNames);
@@ -237,6 +250,8 @@ public sealed class RaceClient : IRaceSession
             car.Name = name;
             car.IsBot = owner == 0;
             car.Simulated = owner == PlayerId;
+            car.JokerCooldown = jokerCooldown;
+            car.JokerAllowed = jokerCooldown == 0;
             if (owner == PlayerId) local = car;
         }
 
@@ -244,6 +259,7 @@ public sealed class RaceClient : IRaceSession
         if (local == null) return;
 
         _raceId = raceId;
+        Series = new SeriesInfo(Math.Max(1, seriesRace), Math.Max(1, seriesLength), false);
         _world = world;
         _local = local;
         _carColors = colors;
@@ -281,6 +297,7 @@ public sealed class RaceClient : IRaceSession
         float raceTime = r.ReadFloat();
         float countdown = r.ReadFloat();
         float grace = r.ReadFloat();
+        bool seriesOver = r.ReadBool();
         int count = r.ReadByte();
         if (count != _world.Cars.Count) return;
 
@@ -295,6 +312,8 @@ public sealed class RaceClient : IRaceSession
             int spinsCaused = r.ReadByte();
             int timesSpun = r.ReadByte();
             int headOns = r.ReadByte();
+            if (newest) r.ReadScore(car);
+            else r.SkipScore();
 
             if (!newest) continue;
             if (car != _local)
@@ -311,6 +330,7 @@ public sealed class RaceClient : IRaceSession
         }
 
         if (!newest) return;
+        Series = Series with { Over = seriesOver };
         _view.SetRace(phase, phaseTime, raceTime, countdown, grace >= 0f ? grace : null, _clientTicks);
         _newestServerTick = tick;
         _haveServerTick = true;

@@ -66,8 +66,12 @@ public sealed class CarParams
     [Tunable(0, 3, "Dulting", "Beskyttelse etter spinn (s)")] public float ProtectionTime = 1.2f;
     [Tunable(0, 2, "Dulting", "Svimmel etter smell (s)")] public float DizzyTime = 0.9f;
 
-    [Tunable(0, 0.4f, "Innhenting", "Maks medvind (andel)")] public float CatchUpMaxBonus = 0.12f;
-    [Tunable(10, 300, "Innhenting", "Avstand for full medvind (m)")] public float CatchUpFullGap = 90f;
+    [Tunable(0, 0.5f, "Innhenting", "Maks medvind (andel)")] public float CatchUpMaxBonus = 0.32f;
+    [Tunable(10, 300, "Innhenting", "Avstand for full medvind (m)")] public float CatchUpFullGap = 70f;
+    [Tunable(0, 0.2f, "Innhenting", "Grunn-medvind for alle bak lederen")] public float CatchUpMinBonus = 0.04f;
+    [Tunable(0, 0.3f, "Innhenting", "Maks motvind for leder (andel)")] public float LeaderHeadwindMax = 0.10f;
+    [Tunable(30, 400, "Innhenting", "Forsprang for full motvind (m)")] public float LeaderHeadwindLead = 80f;
+    [Tunable(0, 1, "Innhenting", "Andel medvind for sikker turbo")] public float TurboGuaranteeShare = 0.75f;
     [Tunable(0.2f, 4, "Innhenting", "Tid i slipstrøm til boost (s)")] public float SlipstreamTime = 1.3f;
     [Tunable(0, 3, "Innhenting", "Slipstrøm-boost (s)")] public float SlipstreamBoost = 0.8f;
     [Tunable(5, 30, "Innhenting", "Slipstrøm-rekkevidde (m)")] public float SlipstreamRange = 16f;

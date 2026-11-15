@@ -27,6 +27,8 @@ public partial class Hud : CanvasLayer
     private GridContainer _resultsGrid = null!;
     private Label _resultsFooter = null!;
     private VBoxContainer _awards = null!;
+    private Label _seriesLabel = null!;
+    private Label _breakdown = null!;
     private Minimap _minimap = null!;
     private PanelContainer _itemSlot = null!;
     private Label _itemName = null!;
@@ -35,6 +37,8 @@ public partial class Hud : CanvasLayer
     private ColorRect _slipFill = null!;
     private ItemKind _shownItem;
     private Label _help = null!;
+    private Label _points = null!;
+    private int _shownPoints = -1;
     private Label _itemHint = null!;
     private int _keysVersion = -1;
 
@@ -56,6 +60,8 @@ public partial class Hud : CanvasLayer
         AddChild(_lap);
         _times = new Label { Position = new Vector2(132, 62), LabelSettings = UiTheme.Shout(18, new Color(0.9f, 0.92f, 1f)) };
         AddChild(_times);
+        _points = new Label { Position = new Vector2(132, 88), LabelSettings = UiTheme.Shout(22, UiTheme.Gold) };
+        AddChild(_points);
 
         _speed = new Label
         {
@@ -113,10 +119,11 @@ public partial class Hud : CanvasLayer
         _lap.Text = Loc.F("RUNDE {0}/{1}", lap, race.Laps);
         _times.Text = Loc.F("{0}   Beste: {1}", FormatTime(race.RaceTime), FormatTime(player.BestLapTime));
 
+        UpdatePoints(player);
         UpdateCenterText(race, player, position);
         UpdateDriftMeter(player);
         UpdateItemSlot(player);
-        UpdateResults(race, player, session.Cars);
+        UpdateResults(race, player, session);
         _minimap.UpdateDots(session, player);
     }
 
@@ -206,12 +213,14 @@ public partial class Hud : CanvasLayer
                 ItemKind.Marbles => "KLINKEKULER",
                 ItemKind.Spring => "FJÆRSPRETT",
                 ItemKind.Turbo => "TURBO!",
+                ItemKind.Joker => "JOKER!",
                 _ => "",
             });
             _itemName.LabelSettings.FontColor = s.Item switch
             {
                 ItemKind.Marbles => new Color(0.55f, 0.8f, 1f),
                 ItemKind.Spring => new Color(0.6f, 1f, 0.45f),
+                ItemKind.Joker => new Color(0.85f, 0.5f, 1f),
                 _ => UiTheme.Gold,
             };
             if (s.Item != ItemKind.None) Pop(_itemSlot, 1.3f);
@@ -230,7 +239,7 @@ public partial class Hud : CanvasLayer
         _results = new PanelContainer
         {
             AnchorLeft = 1, AnchorRight = 1, AnchorTop = 0.5f, AnchorBottom = 0.5f,
-            OffsetLeft = -520, OffsetRight = -40, OffsetTop = -250, OffsetBottom = 250,
+            OffsetLeft = -640, OffsetRight = -40, OffsetTop = -310, OffsetBottom = 310,
             Visible = false,
             Theme = UiTheme.Shared,
         };
@@ -239,10 +248,14 @@ public partial class Hud : CanvasLayer
         layout.AddThemeConstantOverride("separation", 14);
         _results.AddChild(layout);
         layout.AddChild(new Label { Text = Loc.T("RESULTATER"), HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = UiTheme.Shout(48, UiTheme.Gold, comic: true) });
-        _resultsGrid = new GridContainer { Columns = 3, SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
+        _seriesLabel = new Label { HorizontalAlignment = HorizontalAlignment.Center, LabelSettings = UiTheme.Shout(24, new Color(0.85f, 0.88f, 1f)) };
+        layout.AddChild(_seriesLabel);
+        _resultsGrid = new GridContainer { Columns = 5, SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
         _resultsGrid.AddThemeConstantOverride("h_separation", 24);
         _resultsGrid.AddThemeConstantOverride("v_separation", 6);
         layout.AddChild(_resultsGrid);
+        _breakdown = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart, LabelSettings = UiTheme.Shout(17, UiTheme.Accent) };
+        layout.AddChild(_breakdown);
         _awards = new VBoxContainer();
         layout.AddChild(_awards);
         _resultsFooter = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart, LabelSettings = UiTheme.Shout(20, Colors.White) };
@@ -337,7 +350,7 @@ public partial class Hud : CanvasLayer
             : new Color(1f, 0.45f, 0.2f);
     }
 
-    private void UpdateResults(IRaceView race, RaceCar player, IReadOnlyList<RaceCar> cars)
+    private void UpdateResults(IRaceView race, RaceCar player, IRaceSession session)
     {
         bool finished = race.Phase == RacePhase.Finished;
         _results.Visible = finished;
@@ -345,6 +358,7 @@ public partial class Hud : CanvasLayer
         _minimap.Visible = !finished;
         _lap.Visible = !finished;
         _times.Visible = !finished;
+        _points.Visible = !finished;
         _position.Visible = !finished;
         _positionTotal.Visible = !finished;
         if (!finished)
@@ -361,7 +375,7 @@ public partial class Hud : CanvasLayer
 
         foreach (Node child in _resultsGrid.GetChildren()) child.QueueFree();
         foreach (Node child in _awards.GetChildren()) child.QueueFree();
-        foreach (RaceAward award in RaceAwards.Compute(cars))
+        foreach (RaceAward award in RaceAwards.Compute(session.Cars))
         {
             _awards.AddChild(new Label
             {
@@ -371,15 +385,75 @@ public partial class Hud : CanvasLayer
             });
         }
 
-        foreach (RaceStanding st in race.Standings())
+        // Ranked by points: the first over the line doesn't necessarily win.
+        SeriesInfo series = session.Series;
+        bool championship = series.Length > 1;
+        IReadOnlyList<RaceStanding> standings = race.Standings();
+        IReadOnlyList<RaceCar> order = Race.ScoreOrder(standings);
+        var faint = new Color(0.75f, 0.78f, 0.9f);
+        foreach (string header in new[] { "", "", "Tid", "Poeng", championship ? "Totalt" : "" })
         {
-            bool me = st.Car == player;
+            _resultsGrid.AddChild(new Label { Text = Loc.T(header), LabelSettings = UiTheme.Shout(18, faint), HorizontalAlignment = HorizontalAlignment.Right });
+        }
+
+        for (int i = 0; i < order.Count; i++)
+        {
+            RaceCar car = order[i];
+            RaceStanding st = standings.First(s => s.Car == car);
+            bool me = car == player;
             Color color = me ? UiTheme.Accent : Colors.White;
             string time = st.FinishTime is { } t ? FormatTime(t) : $"DNF ({st.LapsCompleted}/{race.Laps})";
-            _resultsGrid.AddChild(new Label { Text = $"{st.Position}.", LabelSettings = UiTheme.Shout(30, UiTheme.PositionColor(st.Position), comic: true) });
-            _resultsGrid.AddChild(new Label { Text = st.Car.Name, LabelSettings = UiTheme.Shout(26, color) });
-            _resultsGrid.AddChild(new Label { Text = time, LabelSettings = UiTheme.Shout(26, color), HorizontalAlignment = HorizontalAlignment.Right });
+            _resultsGrid.AddChild(new Label { Text = $"{i + 1}.", LabelSettings = UiTheme.Shout(30, UiTheme.PositionColor(i + 1), comic: true) });
+            _resultsGrid.AddChild(new Label { Text = car.Name + (car.Score.Joker ? "  x2" : ""), LabelSettings = UiTheme.Shout(26, color) });
+            _resultsGrid.AddChild(new Label { Text = time, LabelSettings = UiTheme.Shout(22, faint), HorizontalAlignment = HorizontalAlignment.Right });
+            _resultsGrid.AddChild(new Label { Text = car.Score.Rounded.ToString(), LabelSettings = UiTheme.Shout(28, UiTheme.Gold, comic: true), HorizontalAlignment = HorizontalAlignment.Right });
+            _resultsGrid.AddChild(new Label { Text = championship ? Mathf.RoundToInt(car.SeriesTotal).ToString() : "", LabelSettings = UiTheme.Shout(28, color, comic: true), HorizontalAlignment = HorizontalAlignment.Right });
         }
+
+        _breakdown.Text = Breakdown(player.Score);
+        if (!championship)
+        {
+            _seriesLabel.Text = "";
+        }
+        else if (series.Over)
+        {
+            RaceCar champion = session.Cars.OrderByDescending(c => c.SeriesTotal).First();
+            _seriesLabel.Text = Loc.F("MESTER: {0}!", champion.Name);
+            _seriesLabel.LabelSettings.FontColor = UiTheme.Gold;
+        }
+        else
+        {
+            _seriesLabel.Text = Loc.F("Løp {0} av {1}", series.Race, series.Length);
+            _seriesLabel.LabelSettings.FontColor = new Color(0.85f, 0.88f, 1f);
+        }
+    }
+
+    /// <summary>Your points this race, live; bounces when they go up.</summary>
+    private void UpdatePoints(RaceCar player)
+    {
+        int points = player.Score.Rounded;
+        string text = Loc.F("★ {0} POENG", points);
+        if (player.Score.Joker) text += "   " + Loc.T("JOKER x2");
+        else if (player.JokerCooldown > 0) text += "   " + Loc.F("Joker igjen om {0} løp", player.JokerCooldown);
+        _points.Text = text;
+        if (points > _shownPoints && _shownPoints >= 0) Pop(_points, 1.3f);
+        _shownPoints = points;
+    }
+
+    /// <summary>"Plassering +11 · Dult +4 · Hopp +2 …" for one car.</summary>
+    private static string Breakdown(ScoreSheet s)
+    {
+        string[] labels = ["Dult", "Gaver", "Hopp", "Boost", "Slipstrøm", "Over bil", "Ren runde", "Comeback"];
+        var parts = new List<string>();
+        if (s.Placement > 0) parts.Add($"{Loc.T("Plassering")} +{s.Placement}");
+        for (int i = 0; i < labels.Length; i++)
+        {
+            if (s.Points[i] > 0.01f) parts.Add($"{Loc.T(labels[i])} +{s.Points[i]:0.#}");
+        }
+
+        if (s.DidNotFinish) parts.Add(Loc.T("Ikke i mål: halve stilpoeng"));
+        if (s.Joker) parts.Add(Loc.T("JOKER x2"));
+        return string.Join("  ·  ", parts);
     }
 
     private static string AwardText(RaceAward award)
@@ -395,7 +469,13 @@ public partial class Hud : CanvasLayer
 
     private static string RematchHint(IRaceSession session)
     {
-        if (session is not RaceClient client) return Loc.T("Enter / Start: omkamp");
+        SeriesInfo series = session.Series;
+        if (session is not RaceClient client)
+        {
+            if (series.Length <= 1) return Loc.T("Enter / Start: omkamp");
+            return series.Over ? Loc.T("Enter / Start: nytt mesterskap") : Loc.F("Enter / Start: neste løp ({0} av {1})", series.Race + 1, series.Length);
+        }
+
         int ready = client.Players.Count(p => p.Ready);
         return client.LocalReady
             ? Loc.F("Du er klar. Venter på de andre ({0}/{1})", ready, client.Players.Count)

@@ -25,6 +25,15 @@ public sealed class ClientSettings
     public bool ShowFps { get; set; }
     public bool CameraShake { get; set; } = true;
 
+    /// <summary>Races per championship: 1, 3 or 5.</summary>
+    public int SeriesLength { get; set; } = 3;
+
+    /// <summary>How much help those behind get, offline and when hosting: 0 little, 1 normal, 2 a lot.</summary>
+    public int CatchUp { get; set; } = 1;
+
+    /// <summary>How strong the bots are, offline and when hosting: 0 easy, 1 normal, 2 hard.</summary>
+    public int BotDifficulty { get; set; } = 1;
+
     /// <summary>The player's own names for the bots, by bot index; null or empty = the default in the current language.</summary>
     public string?[]? BotNames { get; set; }
 

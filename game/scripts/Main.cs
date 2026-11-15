@@ -143,6 +143,9 @@ public partial class Main : Node3D
         CreateLobby();
         ApplySettings();
         if (int.TryParse(ArgValue("--settings-tab"), out int settingsTab)) OpenSettings(settingsTab);
+        bool skipIntro = HasArg("--no-intro") || HasArg("--offline") || HasArg("--host") || HasArg("--autopilot") || ArgValue("--join") != null
+            || ArgValue("--settings-tab") != null || DisplayServer.GetName() == "headless";
+        if (!skipIntro) AddChild(new LogoIntro { Name = "Intro" });
 
         Effects.Disabled = HasArg("--no-fx");
         if (HasArg("--no-skids")) skids.ProcessMode = ProcessModeEnum.Disabled;
@@ -290,7 +293,7 @@ public partial class Main : Node3D
         IRaceView view = session.View!;
         bool finished = view.Phase == RacePhase.Finished;
         float alpha = (float)Engine.GetPhysicsInterpolationFraction();
-        _visuals.UpdateCars(session, alpha, delta, finished ? view.Standings() : null);
+        _visuals.UpdateCars(session, alpha, delta, finished ? PointsStandings(view) : null);
         _playroom.Props.Update(session.World, alpha, delta);
 
         if (local.Finished && !_localFinishedShown)
@@ -349,6 +352,21 @@ public partial class Main : Node3D
         _menu.HostRequested += StartHost;
         _menu.JoinRequested += () => StartJoin(_menu.Address);
         _menu.SettingsRequested += () => OpenSettings();
+        _menu.DifficultyChanged += level =>
+        {
+            _settings.BotDifficulty = level;
+            _settings.Save();
+        };
+        _menu.CatchUpChanged += level =>
+        {
+            _settings.CatchUp = level;
+            _settings.Save();
+        };
+        _menu.SeriesLengthChanged += length =>
+        {
+            _settings.SeriesLength = length;
+            _settings.Save();
+        };
         _menu.QuitRequested += () => GetTree().Quit();
         _menu.SetSteamStatus(SteamService.IsAvailable
             ? Loc.F("Steam: innlogget som {0}. Romkoder og invitasjoner er på.", SteamService.PersonaName)
@@ -475,6 +493,10 @@ public partial class Main : Node3D
                         break;
                     case ItemKind.Turbo:
                         _effects.Word(at + new Vector3(0, 1.5f, 0), "TURBO!", UiTheme.Gold);
+                        break;
+                    case ItemKind.Joker:
+                        _effects.Word(at + new Vector3(0, 1.5f, 0), Loc.T("JOKER x2"), new Color(0.85f, 0.5f, 1f), 1.4f);
+                        _audio.Pickup();
                         break;
                 }
             }
@@ -630,7 +652,8 @@ public partial class Main : Node3D
         RememberName();
         int laps = int.TryParse(ArgValue("--laps"), out int l) ? Math.Clamp(l, 1, 20) : 3;
         int? seed = int.TryParse(ArgValue("--seed"), out int s) ? s : null;
-        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName);
+        ApplyCatchUp();
+        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength());
     }
 
     /// <summary>
@@ -640,6 +663,7 @@ public partial class Main : Node3D
     private void StartHost()
     {
         RememberName();
+        ApplyCatchUp();
         _hostLoopback = new LoopbackServerTransport();
         var transports = new List<IServerTransport> { _hostLoopback };
         string? ipNote = null;
@@ -666,7 +690,7 @@ public partial class Main : Node3D
             }, error => _steamNote = JoinLines(ipNote, error));
         }
 
-        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName });
+        _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength() });
         _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName()) { BotNames = BotName };
         _session = _client;
         _menu.SetStatus("");
@@ -838,6 +862,26 @@ public partial class Main : Node3D
         if (_menu.PlayerName.Length > 0) _settings.Name = _menu.PlayerName;
         _settings.Save();
     }
+
+    /// <summary>The chosen catch-up level goes into the car tuning, which the host sends to everyone.</summary>
+    private void ApplyCatchUp()
+    {
+        CatchUpPresets.Apply(_tuningParams, (CatchUpLevel)Math.Clamp(_settings.CatchUp, 0, 2));
+        _tuning.RefreshSliders();
+    }
+
+    /// <summary>The podium goes by points, not by who crossed the line first.</summary>
+    private static IReadOnlyList<RaceStanding> PointsStandings(IRaceView view)
+    {
+        IReadOnlyList<RaceStanding> standings = view.Standings();
+        return Race.ScoreOrder(standings)
+            .Select((car, i) => standings.First(s => s.Car == car) with { Position = i + 1 })
+            .ToList();
+    }
+
+    private int SeriesLength() => _settings.SeriesLength is 1 or 3 or 5 ? _settings.SeriesLength : 3;
+
+    private BotDifficulty Difficulty() => (BotDifficulty)Math.Clamp(_settings.BotDifficulty, 0, 2);
 
     /// <summary>What a bot is called here: the player's own name for it, or the default in their language.</summary>
     private string BotName(int index) => _settings.BotName(index) ?? Loc.DefaultBotName(index);

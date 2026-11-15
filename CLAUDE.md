@@ -18,6 +18,17 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   Gameplay: `TrackFeatures` (boost pads, narrowings, ramps, gift-box rows, train crossing, ball ranges; placed in
   `TrackLayouts`), `Hazards` (train + ball schedule from race time and a seed), `Items` (marbles, spring, turbo;
   position-weighted roll), `TrackHazards` (what they do to a car). Catch-up ("medvind") and slipstream live in `World`.
+  Bot difficulty (`BotDifficulty` → `BotSkill`: speed scale, share of catch-up, marbles, item delay) is chosen in
+  the main menu and applies offline and to the host's bots. Easy must stay winnable for small children.
+  Catch-up level (`CatchUpPresets`: Low/Normal/High — tailwind for cars behind incl. a small floor, headwind for a
+  leader far ahead of cars that can catch up, guaranteed turbo when far behind) is also a main-menu choice; it is
+  written into the host's `CarParams`, so every player uses the same. Tuned by simulating a good driver against one
+  10 % slower: Normal leaves the slower one ~1 s behind and lets them win about a third of the time.
+  Scoring (`Scoring.cs`): place points (10/7/5/3/…, +1 for finishing) plus capped style points (spins, gifts, jumps,
+  drift boosts, slipstream, fly-overs, clean laps, last-lap comeback), scaled down when earned far behind; DNF halves
+  style points; the joker gift doubles the race. Results and podium rank by points. `Championship` adds races up
+  (1/3/5, chosen in the menu) and blocks the joker for 2 races after use. The host keeps score: players report their
+  own style events (`MessageType.ScoreEvent`), scores ride in snapshots.
 - `src/CrashCade.Net` — networking, no Godot: `ITransport` (LiteNetLib + in-memory loopback), binary `Protocol`,
   `RaceServer` (host), `RaceClient` (player), `IRaceSession` (offline and online look the same to the game).
 - `src/CrashCade.Steam` — Steam: `SteamService` (init, AppID 480 for now), `SteamServerTransport`/`SteamClientTransport`
@@ -42,6 +53,7 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
 - Audio: `Synth` generates every sound effect in code; the music is the user's own theme song
   (`game/assets/music/ka-brudvik-crashcade-theme.mp3`, "CrashCade Theme" by Kjell Arne Brudvik), with the old
   synth loop as fallback. `GameAudio` plays them (buses Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
+- Logo and icon: `game/assets/logo` (menu logo, start-up `LogoIntro`, boot splash, window/exe icon). `--no-intro` skips the intro.
 - Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts in corners), `--laps N` (offline), `--crash-test`
   (a bot T-bones you after the start), `--screenshot-interval S`, `--perf` (frame times, printed every 10 s —
   printing to the console every second caused the very stutter it measured), and `--no-fx/--no-skids/
@@ -81,7 +93,7 @@ Friends play remotely, and the game must not depend on servers the author runs.
 - MVP netcode: each client is authoritative for its own car; the host owns the `Race` (phases, laps, results, later power-ups).
   Remote cars are interpolated ~100 ms behind. Sends are 60 Hz; the render clock is corrected gently
   (see `RaceClient.AdvanceRenderClock`) — aggressive correction caused visible stutter.
-- Bump `Protocol.Version` whenever a message layout changes.
+- Bump `Protocol.Version` whenever a message layout changes (now 6).
 - Train and ball need no messages: every game computes them from `World.HazardTime` (the host's race clock) and
   the seed sent in `RaceStart`. Gift boxes and item rolls are local to each game. Dropped marbles are the only
   synced item (`MessageType.ItemDrop`, player → host → everyone else). Car height (jumps) travels in `CarState`.

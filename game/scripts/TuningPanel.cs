@@ -119,7 +119,7 @@ public partial class TuningPanel : CanvasLayer
         _status.Text = message;
     }
 
-    private void RefreshSliders()
+    public void RefreshSliders()
     {
         _updatingSliders = true;
         foreach ((FieldInfo field, HSlider slider, Label value) in _rows)

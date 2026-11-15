@@ -111,6 +111,22 @@ public class NetTests
     }
 
     [Fact]
+    public void Style_points_a_player_earns_reach_the_host_and_come_back_in_snapshots()
+    {
+        using var s = new Setup(players: 1);
+        s.TickUntil(() => s.Clients[0].Players.Count == 1);
+        s.AllReady();
+        RaceClient client = s.Clients[0];
+        s.TickUntil(() => client.LocalCar != null && client.View!.Phase == RacePhase.Racing);
+
+        // The autopilot drives through the first row of gift boxes.
+        s.TickUntil(() => client.LocalCar!.Score.Points[(int)ScoreKind.Pickup] > 0f, maxSeconds: 10f);
+        RaceCar onHost = s.Server.Race!.Cars[client.LocalCar!.Id];
+        Assert.Equal(1, onHost.Score.Counts[(int)ScoreKind.Pickup]);
+        Assert.Equal(1, client.Series.Race);
+    }
+
+    [Fact]
     public void Race_starts_only_when_everyone_is_ready()
     {
         using var s = new Setup(players: 2);

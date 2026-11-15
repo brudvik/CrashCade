@@ -20,6 +20,9 @@ public sealed class RaceCar
     public bool IsBot { get; set; }
     public BotProfile Bot { get; set; } = BotProfile.Default;
 
+    /// <summary>Speed and catch-up strength: the bot difficulty for bots, full for players.</summary>
+    public BotSkill Skill { get; set; } = BotSkill.Human;
+
     /// <summary>Race time when this car took the chequered flag, or null while still racing.</summary>
     public float? FinishTime { get; set; }
     public bool Finished => FinishTime.HasValue;
@@ -57,6 +60,24 @@ public sealed class RaceCar
     /// <summary>Marble patches this car has dropped this race, for unique ids.</summary>
     internal int DropCount;
 
+    /// <summary>Touched a wall since the lap started (for the clean-lap bonus).</summary>
+    internal bool LapTouchedWall;
+
+    /// <summary>Cars flown over during the current jump (each counts once).</summary>
+    internal readonly HashSet<int> FlownOver = [];
+
+    /// <summary>This race's points. Kept by the race on the host; a copy from the snapshots on players.</summary>
+    public ScoreSheet Score { get; } = new();
+
+    /// <summary>May get the joker from a gift box (not right after using one).</summary>
+    public bool JokerAllowed { get; set; } = true;
+
+    /// <summary>Championship points so far (including this race once it is over), for the results screen.</summary>
+    public float SeriesTotal { get; set; }
+
+    /// <summary>Races left before this car can get the joker again (0 = allowed).</summary>
+    public int JokerCooldown { get; set; }
+
     /// <summary>Puts the car at a standstill at the given spot and clears all lap and race progress.</summary>
     public void ResetTo(Track track, Vector2 position, float heading)
     {
@@ -74,6 +95,9 @@ public sealed class RaceCar
         FinishTime = null;
         UseItemWasDown = false;
         DropCount = 0;
+        LapTouchedWall = false;
+        FlownOver.Clear();
+        Score.Reset();
         SpinsCaused = 0;
         TimesSpun = 0;
         HeadOns = 0;
@@ -115,6 +139,7 @@ public sealed class World
     private readonly List<MarblePatch> _patches = [];
     private readonly List<MarblePatch> _newDrops = [];
     private readonly HashSet<(int Patch, int Car)> _inPatch = [];
+    private readonly List<ScoreEvent> _scoreEvents = [];
     private readonly float[][] _boxReadyAt;
     private readonly Random _rng;
 
@@ -148,6 +173,12 @@ public sealed class World
     /// everyone else, who add them with <see cref="AddPatch"/>.
     /// </summary>
     public IReadOnlyList<MarblePatch> NewDrops => _newDrops;
+
+    /// <summary>
+    /// Style points earned during the last tick by cars this world simulates (and spins caused by others'
+    /// marbles, credited to the marbles' owner). On a network they go to the host, who keeps the score.
+    /// </summary>
+    public IReadOnlyList<ScoreEvent> ScoreEvents => _scoreEvents;
 
     public TrainState Train => HazardTime >= 0f ? Hazards.Train(HazardTime) : default;
     public BallState? Ball => HazardTime >= 0f ? Hazards.Ball(HazardTime) : null;
@@ -243,7 +274,10 @@ public sealed class World
         _hits.Clear();
         _outgoing.Clear();
         _newDrops.Clear();
+        _scoreEvents.Clear();
         float leader = _cars.Count > 0 ? _cars.Max(c => c.Laps.RaceDistance) : 0f;
+        // Headwind is measured against cars that can catch up themselves: leaving easy bots behind is no reason to slow down.
+        float last = _cars.Where(c => !c.Finished && c.Skill.CatchUpScale > 0f).Select(c => c.Laps.RaceDistance).DefaultIfEmpty(leader).Min();
         TrainState train = Train;
         BallState? ball = Ball;
 
@@ -257,9 +291,17 @@ public sealed class World
             {
                 CarParams p = car.Params;
                 float gap = leader - car.Laps.RaceDistance;
-                car.State.CatchUp = p.CatchUpFullGap > 0f ? Math.Clamp(gap / p.CatchUpFullGap, 0f, 1f) * p.CatchUpMaxBonus : 0f;
+                float catchUp = p.CatchUpFullGap > 0f ? Math.Clamp(gap / p.CatchUpFullGap, 0f, 1f) * p.CatchUpMaxBonus : 0f;
+                if (gap > 1f) catchUp = MathF.Max(catchUp, p.CatchUpMinBonus);
+                car.State.CatchUp = catchUp * car.Skill.CatchUpScale;
 
-                CarPhysics.Step(ref car.State, car.Input, p, TickDelta, 1f + car.State.CatchUp);
+                // A leader far ahead of the last car meets a little headwind, so the field stays together.
+                float lead = car.Laps.RaceDistance - last;
+                float headwind = gap <= 0f && lead > 25f && p.LeaderHeadwindLead > 25f
+                    ? Math.Clamp((lead - 25f) / (p.LeaderHeadwindLead - 25f), 0f, 1f) * p.LeaderHeadwindMax
+                    : 0f;
+
+                CarPhysics.Step(ref car.State, car.Input, p, TickDelta, car.Skill.SpeedScale * (1f + car.State.CatchUp - headwind));
                 TrackCollision.Resolve(ref car.State, p, Track, ref car.TrackHint);
                 TrackHazards.BoostPads(ref car.State, p, Track);
                 TrackHazards.Ramps(ref car.State, car.PreviousState.TrackDistance, p, Track);
@@ -289,7 +331,18 @@ public sealed class World
                 if (!a.Simulated && !b.Simulated) continue;
 
                 // One flying over the other.
-                if (MathF.Abs(a.State.Height - b.State.Height) > 1f) continue;
+                if (MathF.Abs(a.State.Height - b.State.Height) > 1f)
+                {
+                    RaceCar flyer = a.State.Height > b.State.Height ? a : b;
+                    RaceCar below = flyer == a ? b : a;
+                    float reach = a.Params.Radius + b.Params.Radius;
+                    if (flyer.Simulated && Vector2.DistanceSquared(a.State.Position, b.State.Position) < reach * reach && flyer.FlownOver.Add(below.Id))
+                    {
+                        _scoreEvents.Add(new ScoreEvent(flyer.Id, ScoreKind.Flyover));
+                    }
+
+                    continue;
+                }
 
                 if (a.Simulated && b.Simulated)
                 {
@@ -307,9 +360,31 @@ public sealed class World
         foreach (RaceCar car in _cars)
         {
             car.UpdateLaps(TickDelta);
+            if (car.Simulated) CollectScoreEvents(car);
         }
 
         Tick++;
+    }
+
+    /// <summary>Turns what happened to a car this tick into style points.</summary>
+    private void CollectScoreEvents(RaceCar car)
+    {
+        CarEvents e = car.State.Events;
+        if ((e & CarEvents.ItemPickup) != 0) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Pickup));
+        if ((e & CarEvents.Jumped) != 0) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Jump));
+        if ((e & CarEvents.SlipstreamBoost) != 0) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Slipstream));
+        bool driftBoost = (e & CarEvents.BoostStarted) != 0 && (e & (CarEvents.PadBoost | CarEvents.SlipstreamBoost | CarEvents.ItemUsed)) == 0;
+        if (driftBoost && car.State.LastBoostTier == 2) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Boost));
+        if ((e & CarEvents.ItemUsed) != 0 && car.PreviousState.Item == ItemKind.Joker) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.Joker));
+
+        if ((e & (CarEvents.WallHit | CarEvents.WallSlam)) != 0) car.LapTouchedWall = true;
+        if ((e & CarEvents.LapCompleted) != 0)
+        {
+            if (!car.LapTouchedWall) _scoreEvents.Add(new ScoreEvent(car.Id, ScoreKind.CleanLap));
+            car.LapTouchedWall = false;
+        }
+
+        if (!car.State.Airborne) car.FlownOver.Clear();
     }
 
     private void UseItem(RaceCar car)
@@ -342,6 +417,10 @@ public sealed class World
                 s.BoostTime = MathF.Max(s.BoostTime, p.TurboTime);
                 s.LastBoostTier = 2;
                 s.Events |= CarEvents.BoostStarted;
+                break;
+            case ItemKind.Joker:
+                // One joker per race.
+                car.JokerAllowed = false;
                 break;
         }
 
@@ -407,7 +486,10 @@ public sealed class World
                     car.State.LastBox = r * 16 + i;
                     if (car.Simulated && car.State.Item == ItemKind.None)
                     {
-                        car.State.Item = ItemRoll.Pick(PlaceOf(car), _cars.Count, _rng.NextSingle());
+                        // Far behind: always a turbo, so a weaker driver gets back into the race.
+                        bool farBehind = car.Params.CatchUpMaxBonus > 0f && car.State.CatchUp >= car.Params.CatchUpMaxBonus * car.Params.TurboGuaranteeShare;
+                        ItemKind item = ItemRoll.Pick(PlaceOf(car), _cars.Count, _rng.NextSingle(), _rng.NextSingle(), car.JokerAllowed);
+                        car.State.Item = farBehind && item != ItemKind.Joker ? ItemKind.Turbo : item;
                         car.State.ItemHeldTime = 0f;
                     }
 
@@ -438,7 +520,12 @@ public sealed class World
 
                 if (!_inPatch.Add(key) || !car.Simulated) continue;
                 if (car.Id == patch.OwnerId && Clock < patch.SafeForOwnerUntil) continue;
+                bool wasSpinning = car.State.SpinTime > 0f;
                 TrackHazards.SlipOnMarbles(ref car.State, car.Params);
+                if (!wasSpinning && car.State.SpinTime > 0f && patch.OwnerId != car.Id && patch.OwnerId < _cars.Count)
+                {
+                    _scoreEvents.Add(new ScoreEvent(patch.OwnerId, ScoreKind.Spin));
+                }
             }
         }
     }

@@ -296,6 +296,76 @@ public class GameplayTests
     }
 
     [Fact]
+    public void A_leader_far_ahead_meets_headwind()
+    {
+        float LeaderDistanceAfter(float lastCarAt)
+        {
+            var world = new World(TrackLayouts.Toybox());
+            RaceCar leader = world.AddCar(new CarParams());
+            RaceCar last = world.AddCar(new CarParams());
+            Place(world, last, lastCarAt);
+            Place(world, leader, 400f, 0f, 28f);
+            float start = leader.Laps.RaceDistance;
+            Run(world, 2f, () =>
+            {
+                leader.Input = AutoPilot.Drive(leader.State, world.Track, leader.TrackHint);
+                last.Input = default;
+            });
+            return leader.Laps.RaceDistance - start;
+        }
+
+        // Both past half a lap, so race distance compares directly (placing resets the lap count).
+        float close = LeaderDistanceAfter(390f);
+        float farAhead = LeaderDistanceAfter(342f);
+        Assert.True(farAhead < close * 0.97f, $"Far ahead {farAhead:F1} m vs close {close:F1} m in 2 s.");
+    }
+
+    [Fact]
+    public void A_car_far_behind_always_gets_a_turbo_from_a_gift_box()
+    {
+        var world = new World(TrackLayouts.Toybox());
+        RaceCar leader = world.AddCar(new CarParams());
+        RaceCar last = world.AddCar(new CarParams());
+        ItemBoxRow row = world.Track.Features.ItemBoxRows[0];
+        for (int attempt = 0; attempt < 6; attempt++)
+        {
+            Place(world, leader, row.Distance + 130f);
+            Place(world, last, row.Distance - 6f, row.Laterals[attempt % 4], 12f);
+            Run(world, last.Params.ItemBoxRespawn + 0.5f, () =>
+            {
+                leader.Input = default;
+                last.Input = new CarInput(1f, 0f, 0f, false, false);
+            });
+            Assert.Equal(ItemKind.Turbo, last.State.Item);
+        }
+    }
+
+    [Fact]
+    public void Easy_bots_are_slower_get_no_catch_up_and_keep_their_marbles()
+    {
+        var world = new World(TrackLayouts.Toybox());
+        RaceCar leader = world.AddCar(new CarParams());
+        RaceCar easy = world.AddCar(new CarParams());
+        easy.IsBot = true;
+        easy.Skill = BotSkill.For(BotDifficulty.Easy);
+        Place(world, leader, 400f);
+        Place(world, easy, 300f, 0f, 0f);
+        easy.State.Item = ItemKind.Marbles;
+
+        float fastest = 0f;
+        Run(world, 3f, () =>
+        {
+            leader.Input = default;
+            easy.Input = AutoPilot.Drive(easy, world);
+            fastest = MathF.Max(fastest, easy.State.ForwardSpeed);
+        });
+
+        Assert.Equal(0f, easy.State.CatchUp);
+        Assert.True(fastest < easy.Params.MaxSpeed * 0.85f, $"Easy bot reached {fastest:F1} m/s.");
+        Assert.Equal(ItemKind.Marbles, easy.State.Item);
+    }
+
+    [Fact]
     public void Leaders_rarely_get_a_turbo_and_the_last_car_often_does()
     {
         int TurboCount(int place) => Enumerable.Range(0, 1000).Count(i => ItemRoll.Pick(place, 4, i / 1000f) == ItemKind.Turbo);

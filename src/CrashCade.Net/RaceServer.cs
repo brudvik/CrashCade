@@ -20,6 +20,12 @@ public sealed class ServerOptions
     /// every player shows it under the default name in their own language.
     /// </summary>
     public Func<int, string?>? BotNames;
+
+    /// <summary>How strong the bots are. The host's choice.</summary>
+    public BotDifficulty BotDifficulty = BotDifficulty.Normal;
+
+    /// <summary>Races per championship.</summary>
+    public int SeriesLength = 1;
 }
 
 /// <summary>
@@ -40,6 +46,9 @@ public sealed class RaceServer : IDisposable
     private readonly Dictionary<byte, RaceCar> _carByPlayer = [];
     private readonly Dictionary<byte, uint> _lastCarUpdate = [];
     private byte[] _carColors = [];
+    private int[] _carKeys = [];
+    private Championship? _series;
+    private bool _recorded;
 
     private uint _tick;
     private byte _nextPlayerId = 1;
@@ -71,6 +80,13 @@ public sealed class RaceServer : IDisposable
             }
 
             race.Step();
+            if (race.Phase == RacePhase.Finished && !_recorded && _series != null)
+            {
+                _recorded = true;
+                _series.Record(race.Cars.Select(c => (_carKeys[c.Id], c.Score)));
+                foreach (RaceCar car in race.Cars) car.SeriesTotal = _series.TotalOf(_carKeys[car.Id]);
+            }
+
             foreach (HitEffect hit in race.World.OutgoingHits) DeliverHit(hit);
             foreach (MarblePatch drop in race.World.NewDrops) BroadcastDrop(drop, race.Cars[drop.OwnerId].Params.MarbleLifetime, except: null);
             if (_tick % Protocol.SendInterval == 0) BroadcastSnapshot(race);
@@ -152,6 +168,9 @@ public sealed class RaceServer : IDisposable
                 case MessageType.ItemDrop:
                     OnDropFromPlayer(player, r);
                     break;
+                case MessageType.ScoreEvent:
+                    OnScoreFromPlayer(player, r);
+                    break;
             }
         }
         catch (InvalidDataException)
@@ -220,6 +239,21 @@ public sealed class RaceServer : IDisposable
         BroadcastDrop(new MarblePatch(id, owner, position, radius, 0f, 0f), lifetime, except: player);
     }
 
+    /// <summary>
+    /// A player's game says their car earned something. Only their own car can score, except a spin caused by
+    /// someone's marbles, which the spun player's game reports for the marbles' owner.
+    /// </summary>
+    private void OnScoreFromPlayer(Player player, ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        int scorer = r.ReadByte();
+        var kind = (ScoreKind)r.ReadByte();
+        if (raceId != _raceId || _race == null || !_carByPlayer.TryGetValue(player.Id, out RaceCar? car)) return;
+        if (!Enum.IsDefined(kind) || scorer >= _race.Cars.Count) return;
+        if (scorer != car.Id && kind != ScoreKind.Spin) return;
+        _race.AddScore(new ScoreEvent(scorer, kind));
+    }
+
     private void BroadcastDrop(MarblePatch drop, float lifetime, Player? except)
     {
         ByteWriter w = _writer.Begin(MessageType.ItemDrop);
@@ -273,6 +307,9 @@ public sealed class RaceServer : IDisposable
         var colors = new List<byte>();
         var owners = new List<byte>();
         var sentNames = new List<string>();
+        var keys = new List<int>();
+        if (_series == null || _series.Over) (_series ??= new Championship(_options.SeriesLength)).Restart(_options.SeriesLength);
+        _recorded = false;
 
         _carByPlayer.Clear();
         _lastCarUpdate.Clear();
@@ -285,6 +322,7 @@ public sealed class RaceServer : IDisposable
             colors.Add(player.Color);
             owners.Add(player.Id);
             sentNames.Add(player.Name);
+            keys.Add(player.Id);
             player.Ready = false;
         }
 
@@ -294,8 +332,9 @@ public sealed class RaceServer : IDisposable
             for (int i = 0; race.Cars.Count < Math.Min(_options.BotFillTarget, Protocol.MaxPlayers); i++)
             {
                 int bot = i % BotRoster.Count;
+                keys.Add(1000 + bot);
                 string? chosen = _options.BotNames?.Invoke(bot);
-                race.AddCar(BotRoster.NameOf(bot, _options.BotNames), parameters, isBot: true, BotRoster.Profiles[bot]);
+                race.AddCar(BotRoster.NameOf(bot, _options.BotNames), parameters, isBot: true, BotRoster.Profiles[bot], BotSkill.For(_options.BotDifficulty));
                 sentNames.Add(string.IsNullOrWhiteSpace(chosen) ? "" : chosen.Trim()[..Math.Min(chosen.Trim().Length, Protocol.MaxNameLength)]);
                 colors.Add(freeColors.Count > 0 ? freeColors.Dequeue() : (byte)0);
                 owners.Add(0);
@@ -304,10 +343,19 @@ public sealed class RaceServer : IDisposable
 
         _race = race;
         _carColors = colors.ToArray();
+        _carKeys = keys.ToArray();
+        foreach (RaceCar car in race.Cars)
+        {
+            car.JokerAllowed = _series.JokerAllowed(_carKeys[car.Id]);
+            car.JokerCooldown = _series.JokerCooldown(_carKeys[car.Id]);
+            car.SeriesTotal = _series.TotalOf(_carKeys[car.Id]);
+        }
 
         ByteWriter w = _writer.Begin(MessageType.RaceStart);
         w.WriteInt(_raceId);
         w.WriteInt(seed);
+        w.WriteByte((byte)_series.CurrentRace);
+        w.WriteByte((byte)_series.Length);
         w.WriteByte((byte)race.Settings.Laps);
         w.WriteFloat(race.Settings.CountdownSeconds);
         w.WriteCarParams(parameters);
@@ -315,6 +363,7 @@ public sealed class RaceServer : IDisposable
         foreach (RaceCar car in race.Cars)
         {
             w.WriteString(sentNames[car.Id]);
+            w.WriteByte((byte)Math.Min(car.JokerCooldown, 255));
             w.WriteByte(_carColors[car.Id]);
             w.WriteByte(owners[car.Id]);
         }
@@ -337,6 +386,7 @@ public sealed class RaceServer : IDisposable
         w.WriteFloat(race.RaceTime);
         w.WriteFloat(race.CountdownRemaining);
         w.WriteFloat(race.GraceRemaining ?? -1f);
+        w.WriteBool(_series?.Over ?? false);
         w.WriteByte((byte)race.Cars.Count);
         foreach (RaceCar car in race.Cars)
         {
@@ -347,6 +397,7 @@ public sealed class RaceServer : IDisposable
             w.WriteByte((byte)Math.Min(car.SpinsCaused, 255));
             w.WriteByte((byte)Math.Min(car.TimesSpun, 255));
             w.WriteByte((byte)Math.Min(car.HeadOns, 255));
+            w.WriteScore(car);
         }
 
         Broadcast(w, Delivery.Unreliable);

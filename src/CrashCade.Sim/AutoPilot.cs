@@ -2,6 +2,34 @@ using System.Numerics;
 
 namespace CrashCade.Sim;
 
+public enum BotDifficulty : byte
+{
+    /// <summary>"Lett": slow bots that never catch up and never drop marbles. For small children.</summary>
+    Easy,
+
+    /// <summary>"Normal": a little slower than a car can go, with some catch-up.</summary>
+    Normal,
+
+    /// <summary>"Vanskelig": full speed, full catch-up, quick with items.</summary>
+    Hard,
+}
+
+/// <summary>
+/// How strong a car is: a multiplier on top speed and acceleration, how much of the catch-up bonus it gets,
+/// and for bots whether they drop marbles and how long they hold an item. Human players use <see cref="Human"/>.
+/// </summary>
+public readonly record struct BotSkill(float SpeedScale, float CatchUpScale, bool DropsMarbles, float ItemDelay)
+{
+    public static BotSkill Human => new(1f, 1f, true, 0f);
+
+    public static BotSkill For(BotDifficulty difficulty) => difficulty switch
+    {
+        BotDifficulty.Easy => new(0.82f, 0f, false, 2.5f),
+        BotDifficulty.Hard => new(1.04f, 1f, true, 0.8f),
+        _ => new(0.92f, 0.5f, true, 1.5f),
+    };
+}
+
 /// <summary>How a bot drives: which line it holds, how hard it pushes and how much it weaves.</summary>
 public readonly record struct BotProfile(float LateralOffset, float Throttle, float LookAhead, float LineWobble)
 {
@@ -68,10 +96,10 @@ public static class AutoPilot
             }
         }
 
-        if (!cruise && car.State.Item != ItemKind.None)
+        if (!cruise && car.State.Item != ItemKind.None && (car.State.Item != ItemKind.Marbles || car.Skill.DropsMarbles))
         {
             // Bots fire on a car-specific delay, toggling the button so each press counts.
-            float delay = 1.5f + (car.Id % 3) * 0.8f;
+            float delay = car.Skill.ItemDelay + (car.Id % 3) * 0.8f;
             bool fire = car.State.ItemHeldTime > delay && world.Tick % 2 == 0;
             input = input with { UseItem = fire };
         }

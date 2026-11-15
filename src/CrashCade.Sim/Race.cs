@@ -89,6 +89,7 @@ public static class RaceViewExtensions
 public sealed class Race : IRaceView
 {
     private readonly List<RaceCar> _finishOrder = [];
+    private readonly Dictionary<int, int> _finalLapPlace = [];
 
     /// <param name="seed">Decides the train and ball schedule; on a network every player gets it from the host.</param>
     public Race(Track track, RaceSettings? settings = null, int seed = 0)
@@ -118,12 +119,13 @@ public sealed class Race : IRaceView
             ? MathF.Max(0f, _finishOrder[0].FinishTime!.Value + Settings.FinishGraceSeconds - RaceTime)
             : null;
 
-    public RaceCar AddCar(string name, CarParams parameters, bool isBot = false, BotProfile? bot = null)
+    public RaceCar AddCar(string name, CarParams parameters, bool isBot = false, BotProfile? bot = null, BotSkill? skill = null)
     {
         RaceCar car = World.AddCar(parameters);
         car.Name = name;
         car.IsBot = isBot;
         if (bot is { } profile) car.Bot = profile;
+        if (skill is { } s) car.Skill = s;
         return car;
     }
 
@@ -138,6 +140,7 @@ public sealed class Race : IRaceView
         World.HazardTime = Phase == RacePhase.Racing ? RaceTime : -1f;
         World.Step();
         foreach (HitRecord hit in World.Hits) RecordHit(hit);
+        foreach (ScoreEvent e in World.ScoreEvents) AddScore(e);
         PhaseTime += World.TickDelta;
 
         switch (Phase)
@@ -148,12 +151,14 @@ public sealed class Race : IRaceView
 
             case RacePhase.Racing:
                 RaceTime += World.TickDelta;
+                TrackFinalLapPlaces();
                 foreach (RaceCar car in World.Cars)
                 {
                     if (!car.Finished && car.Laps.LapsCompleted >= Settings.Laps)
                     {
                         car.FinishTime = RaceTime;
                         _finishOrder.Add(car);
+                        ScoreComeback(car);
                     }
                 }
 
@@ -179,6 +184,68 @@ public sealed class Race : IRaceView
             .ToList();
     }
 
+    /// <summary>
+    /// Scores a style point (capped per kind, scaled down when earned far behind the leader) or plays a joker.
+    /// On a network, players send their events to the host, which calls this.
+    /// </summary>
+    public void AddScore(ScoreEvent e)
+    {
+        if (Phase != RacePhase.Racing || e.ScorerId < 0 || e.ScorerId >= Cars.Count) return;
+        RaceCar car = Cars[e.ScorerId];
+        if (car.Finished) return;
+
+        if (e.Kind == ScoreKind.Joker)
+        {
+            car.Score.Joker = true;
+            car.JokerAllowed = false;
+            return;
+        }
+
+        float leader = Cars.Max(c => c.Laps.RaceDistance);
+        car.Score.Add(e.Kind, ScoreRules.DistanceFactor(leader - car.Laps.RaceDistance));
+    }
+
+    /// <summary>Everyone by this race's points (ties by finishing order).</summary>
+    public IReadOnlyList<RaceCar> ScoreOrder() => ScoreOrder(Standings());
+
+    public static IReadOnlyList<RaceCar> ScoreOrder(IReadOnlyList<RaceStanding> standings) => standings
+        .OrderByDescending(s => s.Car.Score.Total)
+        .ThenBy(s => s.Position)
+        .Select(s => s.Car)
+        .ToList();
+
+    /// <summary>Remembers where each car was when it started its last lap.</summary>
+    private void TrackFinalLapPlaces()
+    {
+        if (Settings.Laps < 2) return;
+        IReadOnlyList<RaceStanding>? standings = null;
+        foreach (RaceCar car in World.Cars)
+        {
+            if (car.Laps.LapsCompleted != Settings.Laps - 1 || _finalLapPlace.ContainsKey(car.Id)) continue;
+            standings ??= Standings();
+            _finalLapPlace[car.Id] = standings.First(s => s.Car == car).Position;
+        }
+    }
+
+    /// <summary>One point per place gained on the last lap.</summary>
+    private void ScoreComeback(RaceCar car)
+    {
+        if (!_finalLapPlace.TryGetValue(car.Id, out int before)) return;
+        int gained = before - _finishOrder.Count;
+        for (int i = 0; i < gained; i++) AddScore(new ScoreEvent(car.Id, ScoreKind.Comeback));
+    }
+
+    /// <summary>Position points for the finishers, half style points for the rest.</summary>
+    private void FinalizeScores()
+    {
+        foreach (RaceStanding standing in Standings())
+        {
+            ScoreSheet sheet = standing.Car.Score;
+            sheet.DidNotFinish = !standing.Car.Finished;
+            sheet.Placement = standing.Car.Finished ? ScoreRules.PointsForPlace(standing.Position) + ScoreRules.FinishBonus : 0;
+        }
+    }
+
     /// <summary>Counts a knock for the stats and awards. On a network, players report knocks to their own car.</summary>
     public void RecordHit(HitRecord hit)
     {
@@ -193,6 +260,7 @@ public sealed class Race : IRaceView
             case HitKind.Pit:
                 victim.TimesSpun++;
                 attacker.SpinsCaused++;
+                AddScore(new ScoreEvent(attacker.Id, ScoreKind.Spin));
                 break;
             case HitKind.HeadOn:
                 victim.HeadOns++;
@@ -205,12 +273,14 @@ public sealed class Race : IRaceView
     {
         World.ResetToGrid();
         _finishOrder.Clear();
+        _finalLapPlace.Clear();
         RaceTime = 0f;
         EnterPhase(RacePhase.Countdown);
     }
 
     private void EnterPhase(RacePhase phase)
     {
+        if (phase == RacePhase.Finished) FinalizeScores();
         Phase = phase;
         PhaseTime = 0f;
     }
