@@ -23,6 +23,9 @@ public partial class MainMenu : CanvasLayer
     /// <summary>The track was changed (a <see cref="CrashCade.Sim.TrackId"/>).</summary>
     public event Action<int>? TrackChanged;
 
+    /// <summary>The car's colour or hat was changed.</summary>
+    public event Action<CrashCade.Sim.CarLook>? LookChanged;
+
     /// <summary>Races per championship was changed (1, 3 or 5).</summary>
     public event Action<int>? SeriesLengthChanged;
     public event Action? QuitRequested;
@@ -83,6 +86,7 @@ public partial class MainMenu : CanvasLayer
         _name = new LineEdit { Text = settings.Name, PlaceholderText = Loc.T("Hva skal de andre se?"), MaxLength = 16 };
         layout.AddChild(_name);
 
+        layout.AddChild(LookRow(settings.Look));
         layout.AddChild(Choice("Bane:", ["Lekerommet", "Kjøkkenet"], settings.Track, track => TrackChanged?.Invoke(track)));
         layout.AddChild(Choice("Bots:", ["Lett", "Normal", "Vanskelig"], settings.BotDifficulty, level => DifficultyChanged?.Invoke(level)));
         layout.AddChild(Choice("Innhenting:", ["Litt", "Normal", "Mye"], settings.CatchUp, level => CatchUpChanged?.Invoke(level)));
@@ -132,6 +136,40 @@ public partial class MainMenu : CanvasLayer
     public void SetStatus(string text) => _status.Text = Loc.T(text);
 
     public void SetSteamStatus(string text) => _steam.Text = Loc.T(text);
+
+    /// <summary>"Bil:" with a colour drop-down (a swatch for each colour) and a hat drop-down.</summary>
+    private HBoxContainer LookRow(CrashCade.Sim.CarLook look)
+    {
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 12);
+        row.AddChild(new Label { Text = Loc.T("Bil:"), CustomMinimumSize = new Vector2(130, 0) });
+
+        var colors = new OptionButton { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 40) };
+        for (int i = 0; i < CrashCade.Sim.CarLook.ColorCount; i++)
+        {
+            Image swatch = Image.CreateEmpty(22, 22, false, Image.Format.Rgba8);
+            swatch.Fill(UiTheme.Ink);
+            swatch.FillRect(new Rect2I(2, 2, 18, 18), Palette.Car(i));
+            colors.AddIconItem(ImageTexture.CreateFromImage(swatch), Loc.T(Palette.Names[i]));
+        }
+
+        var hats = new OptionButton { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 40) };
+        for (int i = 0; i < CrashCade.Sim.CarLook.HatCount; i++) hats.AddItem(Loc.T(CarHats.NameOf((CrashCade.Sim.HatKind)i)));
+
+        colors.Selected = look.Color;
+        hats.Selected = (int)look.Hat;
+        void Changed()
+        {
+            GameAudio.Instance?.Click();
+            LookChanged?.Invoke(new CrashCade.Sim.CarLook((byte)colors.Selected, (CrashCade.Sim.HatKind)hats.Selected));
+        }
+
+        colors.ItemSelected += _ => Changed();
+        hats.ItemSelected += _ => Changed();
+        row.AddChild(colors);
+        row.AddChild(hats);
+        return row;
+    }
 
     /// <summary>A label and a drop-down with a few choices.</summary>
     private static HBoxContainer Choice(string label, string[] levels, int selected, Action<int> changed)

@@ -138,7 +138,7 @@ public static class TrackHazards
         s.ImpactSpeed = MathF.Max(s.ImpactSpeed, approach);
         s.Events |= CarEvents.HazardHit;
 
-        if (approach > 7f && s.ProtectedTime <= 0f && s.SpinTime <= 0f)
+        if (approach > 7f && s.ProtectedTime <= 0f && s.SpinTime <= 0f && !s.PopBubble())
         {
             float cross = s.Forward.X * n.Y - s.Forward.Y * n.X;
             Spin(ref s, p, cross >= 0f ? -1f : 1f);
@@ -153,6 +153,7 @@ public static class TrackHazards
     public static void SlipOnMarbles(ref CarState s, CarParams p)
     {
         s.Events |= CarEvents.MarbleHit;
+        if (s.PopBubble()) return;
         if (s.ProtectedTime > 0f || s.SpinTime > 0f)
         {
             s.SkidTime = MathF.Max(s.SkidTime, 0.6f);
@@ -161,6 +162,31 @@ public static class TrackHazards
 
         s.Velocity *= 0.75f;
         Spin(ref s, p, s.SideSlip >= 0f ? 1f : -1f);
+    }
+
+    /// <summary>Drove into a dropped lump of butter: a long slide and a wobble, but no spin.</summary>
+    public static void SlipOnButter(ref CarState s, CarParams p)
+    {
+        s.Events |= CarEvents.Butter;
+        if (s.PopBubble()) return;
+        s.SkidTime = MathF.Max(s.SkidTime, p.ButterSlideTime);
+        s.SpinRate += (s.SideSlip >= 0f ? 1f : -1f) * 2.5f;
+        s.Velocity *= 0.9f;
+    }
+
+    /// <summary>Hit by a rubber ball: spins, unless a bubble takes it.</summary>
+    public static void HitByBouncer(ref CarState s, CarParams p, Vector2 ballVelocity)
+    {
+        s.Events |= CarEvents.BouncerHit;
+        if (s.PopBubble()) return;
+        if (s.ProtectedTime > 0f || s.SpinTime > 0f)
+        {
+            s.SkidTime = MathF.Max(s.SkidTime, 0.6f);
+            return;
+        }
+
+        s.Velocity = s.Velocity * 0.6f + ballVelocity * 0.08f;
+        Spin(ref s, p, Vector2.Dot(ballVelocity, s.Right) >= 0f ? 1f : -1f);
     }
 
     private static void Spin(ref CarState s, CarParams p, float direction)

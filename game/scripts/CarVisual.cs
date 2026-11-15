@@ -31,6 +31,8 @@ public partial class CarVisual : Node3D
     private CpuParticles3D _flame = null!;
     private Node3D _stars = null!;
     private MeshInstance3D _shield = null!;
+    private MeshInstance3D _bubble = null!;
+    private Node3D? _propeller;
     private bool _wasSpinning;
     private bool _wasSkidding;
     private float _lastDizzy;
@@ -70,7 +72,7 @@ public partial class CarVisual : Node3D
     public bool Drifting { get; private set; }
     public bool Boosting { get; private set; }
 
-    public void Build(Color color, string name)
+    public void Build(Color color, string name, HatKind hat = HatKind.None)
     {
         Color = color;
         var paint = Toon.Paint(color);
@@ -118,6 +120,9 @@ public partial class CarVisual : Node3D
         }
 
         _squash.AddChild(Part(new CylinderMesh { TopRadius = 0.12f, BottomRadius = 0.12f, Height = 0.35f }, Toon.Material(new Color(0.6f, 0.62f, 0.68f), 0.3f), new Vector3(-1.45f, 0.55f, 0.42f), new Vector3(0, 0, 90)));
+
+        Node3D? hatNode = CarHats.Build(hat, color, out _propeller);
+        if (hatNode != null) _squash.AddChild(hatNode);
 
         // Face.
         var eyes = new List<Node3D>();
@@ -205,6 +210,18 @@ public partial class CarVisual : Node3D
             Visible = false,
         };
         AddChild(_shield);
+
+        // Soap bubble (the gift): a shimmering ball round the car.
+        _bubble = new MeshInstance3D
+        {
+            Mesh = new SphereMesh { Radius = 2.0f, Height = 4.0f, RadialSegments = 32, Rings = 16 },
+            MaterialOverride = BubbleMaterial(),
+            Position = new Vector3(0, 0.9f, 0),
+            Scale = new Vector3(1.05f, 0.75f, 0.9f),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false,
+        };
+        AddChild(_bubble);
 
         _smoke = Particles(40, 0.9f, new Color(1f, 1f, 1f, 0.85f), 0.35f, 0.75f, new Vector3(0, 1.2f, 0), sphere: true);
         _smoke.Position = new Vector3(-1.0f, 0.3f, 0);
@@ -298,6 +315,8 @@ public partial class CarVisual : Node3D
         PlaceContactShadow();
         _stars.Visible = false;
         _shield.Visible = false;
+        _bubble.Visible = false;
+        if (_propeller != null) _propeller.RotateY(delta * 6f);
         AnimateFace(0f, angry: false, happy: celebrate, delta, dizzy: false);
         _smoke.Emitting = false;
         _sparks.Emitting = false;
@@ -370,6 +389,41 @@ public partial class CarVisual : Node3D
         if (dizzy) _stars.RotateY(delta * 7f);
         _shield.Visible = s.ProtectedTime > 0f;
         if (_shield.Visible) _shield.Scale = Vector3.One * (1f + 0.05f * Mathf.Sin(_time * 10f));
+
+        // The bubble wobbles, and blinks in its last two seconds (remote cars only know it is there).
+        bool bubble = s.BubbleTime > 0f && (s.BubbleTime > 2f || s.BubbleTime < 0.15f || Mathf.Sin(_time * 25f) > -0.3f);
+        _bubble.Visible = bubble;
+        if (bubble)
+        {
+            float w = Mathf.Sin(_time * 7f) * 0.04f;
+            _bubble.Scale = new Vector3(1.05f + w, 0.75f - w, 0.9f + w * 0.5f);
+        }
+
+        if (_propeller != null) _propeller.RotateY(delta * (4f + Speed * 1.2f));
+    }
+
+    private static ShaderMaterial BubbleMaterial()
+    {
+        var shader = new Shader
+        {
+            Code = @"
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_back;
+uniform float time_scale = 0.6;
+void fragment() {
+    float rim = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+    float swirl = sin(rim * 9.0 + TIME * time_scale * 3.0 + UV.x * 12.0) * 0.5 + 0.5;
+    vec3 a = vec3(0.55, 0.9, 1.0);
+    vec3 b = vec3(1.0, 0.6, 0.95);
+    vec3 c = vec3(1.0, 0.95, 0.55);
+    vec3 col = mix(mix(a, b, swirl), c, smoothstep(0.6, 1.0, sin(UV.y * 20.0 + TIME) * 0.5 + 0.5) * 0.4);
+    float glint = smoothstep(0.92, 1.0, dot(NORMAL, normalize(vec3(-0.4, 0.6, 0.7))));
+    ALBEDO = col + glint;
+    ALPHA = clamp(0.08 + pow(rim, 2.2) * 0.75 + glint * 0.6, 0.0, 0.9);
+}
+",
+        };
+        return new ShaderMaterial { Shader = shader };
     }
 
     private void AnimateSpring(float delta)

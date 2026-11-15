@@ -9,7 +9,10 @@ public enum ClientStatus
     Disconnected,
 }
 
-public sealed record LobbyPlayer(byte Id, string Name, byte Color, bool Ready);
+public sealed record LobbyPlayer(byte Id, string Name, CarLook Look, bool Ready)
+{
+    public byte Color => Look.Color;
+}
 
 /// <summary>
 /// A player connected to a host. Simulates its own car locally (so driving always feels instant), sends
@@ -28,7 +31,7 @@ public sealed class RaceClient : IRaceSession
 
     private World? _world;
     private RaceCar? _local;
-    private byte[] _carColors = [];
+    private readonly CarLook _look;
     private int _raceId;
     private uint _sendSequence;
     private long _clientTicks;
@@ -37,10 +40,12 @@ public sealed class RaceClient : IRaceSession
     private bool _haveServerTick;
     private float _renderTick;
 
-    public RaceClient(IClientTransport transport, string name)
+    /// <param name="look">The colour and hat the player would like; the host may change the colour if it is taken.</param>
+    public RaceClient(IClientTransport transport, string name, CarLook look = default)
     {
         _transport = transport;
         _name = name;
+        _look = look;
         _transport.Connected += OnConnected;
         _transport.Disconnected += reason =>
         {
@@ -80,8 +85,6 @@ public sealed class RaceClient : IRaceSession
     public RaceCar? LocalCar => _local;
     public CarParams? LocalParams => _local?.Params;
     public int RaceGeneration => _raceId;
-
-    public int ColorIndexOf(RaceCar car) => car.Id < _carColors.Length ? _carColors[car.Id] : car.Id;
 
     public void SetReady(bool ready) => SendReliable(_writer.Begin(MessageType.SetReady), w => w.WriteBool(ready));
 
@@ -144,8 +147,16 @@ public sealed class RaceClient : IRaceSession
         {
             ByteWriter dropMessage = _writer.Begin(MessageType.ItemDrop);
             dropMessage.WriteInt(_raceId);
-            dropMessage.WriteMarblePatch(drop, _local.Params.MarbleLifetime);
+            dropMessage.WriteMarblePatch(drop, drop.ExpiresAt - _world.Clock);
             _transport.Send(dropMessage.Buffer, dropMessage.Length, Delivery.Reliable);
+        }
+
+        foreach (RollingBall ball in _world.NewBalls)
+        {
+            ByteWriter ballMessage = _writer.Begin(MessageType.BallThrown);
+            ballMessage.WriteInt(_raceId);
+            ballMessage.WriteBall(ball, ball.ExpiresAt - _world.Clock);
+            _transport.Send(ballMessage.Buffer, ballMessage.Length, Delivery.Reliable);
         }
 
         // We hit someone: their game applies the knock, via the host (which also counts it).
@@ -176,6 +187,8 @@ public sealed class RaceClient : IRaceSession
         {
             w.WriteUShort(Protocol.Version);
             w.WriteString(_name);
+            w.WriteByte(_look.Color);
+            w.WriteByte((byte)_look.Hat);
         });
     }
 
@@ -207,6 +220,9 @@ public sealed class RaceClient : IRaceSession
                 case MessageType.ItemDrop:
                     ReadDrop(r);
                     break;
+                case MessageType.BallThrown:
+                    ReadBall(r);
+                    break;
             }
         }
         catch (InvalidDataException)
@@ -228,7 +244,10 @@ public sealed class RaceClient : IRaceSession
         var players = new List<LobbyPlayer>(count);
         for (int i = 0; i < count; i++)
         {
-            players.Add(new LobbyPlayer(r.ReadByte(), r.ReadString(), r.ReadByte(), r.ReadBool()));
+            byte id = r.ReadByte();
+            string name = r.ReadString();
+            CarLook look = CarLook.From(r.ReadByte(), r.ReadByte());
+            players.Add(new LobbyPlayer(id, name, look, r.ReadBool()));
         }
 
         Players = players;
@@ -247,20 +266,20 @@ public sealed class RaceClient : IRaceSession
         int count = r.ReadByte();
 
         var world = new World(TrackLayouts.Create(track), seed);
-        var colors = new byte[count];
         RaceCar? local = null;
         int bots = 0;
         for (int i = 0; i < count; i++)
         {
             string name = r.ReadString();
             int jokerCooldown = r.ReadByte();
-            colors[i] = r.ReadByte();
+            CarLook look = CarLook.From(r.ReadByte(), r.ReadByte());
             byte owner = r.ReadByte();
             if (owner == 0 && name.Length == 0) name = BotRoster.NameOf(bots, BotNames);
             if (owner == 0) bots++;
 
             RaceCar car = world.AddCar(parameters);
             car.Name = name;
+            car.Look = look;
             car.IsBot = owner == 0;
             car.Simulated = owner == PlayerId;
             car.JokerCooldown = jokerCooldown;
@@ -275,19 +294,27 @@ public sealed class RaceClient : IRaceSession
         Series = new SeriesInfo(Math.Max(1, seriesRace), Math.Max(1, seriesLength), false);
         _world = world;
         _local = local;
-        _carColors = colors;
         _buffers.Clear();
         _haveServerTick = false;
         _view.Reset(world.Cars, laps, countdown, _clientTicks);
     }
 
-    /// <summary>Someone else dropped marbles.</summary>
+    /// <summary>Someone else dropped marbles or butter.</summary>
     private void ReadDrop(ByteReader r)
     {
         int raceId = r.ReadInt();
-        (int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime) = r.ReadMarblePatch();
+        (DropKind kind, int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime) = r.ReadMarblePatch();
         if (raceId != _raceId || _world == null || owner == _local?.Id) return;
-        _world.AddPatch(id, owner, position, radius, lifetime);
+        _world.AddPatch(id, owner, position, radius, lifetime, kind);
+    }
+
+    /// <summary>Someone else threw a rubber ball: roll it here too, so it can hit us.</summary>
+    private void ReadBall(ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        RollingBall ball = r.ReadBall(out float lifetime);
+        if (raceId != _raceId || _world == null || ball.OwnerId == _local?.Id) return;
+        _world.AddBall(ball.Id, ball.OwnerId, ball.Distance, ball.Lateral, ball.Speed, lifetime);
     }
 
     /// <summary>Someone hit our car: feel it.</summary>

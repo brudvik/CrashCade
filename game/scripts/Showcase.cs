@@ -1,3 +1,4 @@
+using CrashCade.Sim;
 using Godot;
 
 namespace CrashCade.Game;
@@ -11,16 +12,16 @@ public partial class Showcase : Node3D
     private readonly List<(string Key, CarVisual Visual)> _cars = [];
     private float _spin;
 
-    public void ShowMenuCar(string name, float delta)
+    public void ShowMenuCar(string name, CarLook look, float delta)
     {
-        Sync([(name, 0)]);
+        Sync([(name, look)]);
         _spin += delta * 0.8f;
         _cars[0].Visual.ShowAt(Playroom.PodiumSpot(1), _spin, celebrate: false, delta);
     }
 
-    public void ShowLobby(IReadOnlyList<(string Name, int Color, bool Ready)> players, float delta)
+    public void ShowLobby(IReadOnlyList<(string Name, CarLook Look, bool Ready)> players, float delta)
     {
-        Sync(players.Select(p => (p.Name, p.Color)).ToList());
+        Sync(players.Select(p => (p.Name, p.Look)).ToList());
         float spacing = 3.4f;
         float first = -(players.Count - 1) * spacing / 2f;
         for (int i = 0; i < _cars.Count; i++)
@@ -36,16 +37,16 @@ public partial class Showcase : Node3D
         _cars.Clear();
     }
 
-    private void Sync(IReadOnlyList<(string Name, int Color)> wanted)
+    private void Sync(IReadOnlyList<(string Name, CarLook Look)> wanted)
     {
-        var keys = wanted.Select(w => $"{w.Name}|{w.Color}").ToList();
+        var keys = wanted.Select(w => $"{w.Name}|{w.Look.Color}|{w.Look.Hat}").ToList();
         if (keys.SequenceEqual(_cars.Select(c => c.Key))) return;
 
         Clear();
         for (int i = 0; i < wanted.Count; i++)
         {
             var visual = new CarVisual { Name = $"Showcase{i}" };
-            visual.Build(Palette.Car(wanted[i].Color), wanted[i].Name);
+            visual.Build(Palette.Car(wanted[i].Look.Color), wanted[i].Name, wanted[i].Look.Hat);
             AddChild(visual);
             _cars.Add((keys[i], visual));
         }

@@ -55,6 +55,12 @@ public enum CarEvents
 
     /// <summary>Driving in syrup (every tick it is).</summary>
     Syrup = 1 << 20,
+
+    /// <summary>The soap bubble took a spin and burst.</summary>
+    BubblePopped = 1 << 25,
+
+    /// <summary>Hit by someone's rubber ball.</summary>
+    BouncerHit = 1 << 26,
 }
 
 /// <summary>What kind of knock a car took, from its own point of view.</summary>
@@ -110,7 +116,11 @@ public readonly record struct HitEffect(
         s.DizzyTime = MathF.Max(s.DizzyTime, DizzyTime);
         s.LastHit = Kind;
 
-        if (SpinTime > 0f && s.ProtectedTime <= 0f)
+        if (SpinTime > 0f && s.ProtectedTime <= 0f && s.PopBubble())
+        {
+            s.SkidTime = MathF.Max(s.SkidTime, 0.3f);
+        }
+        else if (SpinTime > 0f && s.ProtectedTime <= 0f)
         {
             s.SpinTime = SpinTime;
             s.SpinRate = SpinRate;
@@ -184,6 +194,18 @@ public struct CarState
 
     /// <summary>Sinking into the food: out of the race for a moment. Works for remote cars too (their height is negative).</summary>
     public readonly bool Falling => FallTime > 0f || Height < -0.05f;
+
+    /// <summary>Time left in a soap bubble (0 = none). The bubble takes the next spin and bursts.</summary>
+    public float BubbleTime;
+
+    /// <summary>Bursts the bubble if there is one. True if it took the hit.</summary>
+    public bool PopBubble()
+    {
+        if (BubbleTime <= 0f) return false;
+        BubbleTime = 0f;
+        Events |= CarEvents.BubblePopped;
+        return true;
+    }
 
     /// <summary>On butter last tick (it only makes the car slide once per patch).</summary>
     public bool OnButter;

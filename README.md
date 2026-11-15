@@ -33,7 +33,7 @@ CrashCade is an arcade racer where the race is only half the fun. Up to eight to
 road mat across a giant playroom floor, past spectators, building blocks and crayons. You drift for boosts, ride in
 each other's slipstream, jump off a picture book, squeeze through a gap in the toy blocks, wait for the toy train and
 dodge the big beach ball. Or race in the kitchen, across a thin ruler bridge over a dish of spaghetti. Gift boxes hand
-out marbles, springs, turbos and the rare joker.
+out marbles, butter, rubber balls, soap bubbles, springs, turbos and the rare joker. Pick your car's colour and hat.
 
 Crossing the line first isn't everything: knocking others into a spin, jumping, collecting gifts and driving clean
 laps all score points, so the winner of a championship is the one with the **most points**. Players who fall behind
@@ -50,6 +50,9 @@ at the same table.
 - Catch-up help for whoever is behind ("tailwind"), a little headwind for a runaway leader, and a guaranteed turbo
   when you are far behind. Choose *Little*, *Normal* or *A lot* in the menu
 - Car-on-car knocks that depend on where you hit: bumps, rear pushes, side spins, PIT manoeuvres and head-ons
+- Your car, your look: eight colours and nine hats (cap, top hat, chef's hat, cowboy hat, crown, propeller cap,
+  Viking helmet, party hat), chosen in the main menu. Online, everyone sees yours; if two want the same colour, the
+  first one keeps it
 
 **The track: the Playroom**
 - Boost pads, a book you can jump off, and toy blocks that let only one car through at a time
@@ -65,6 +68,9 @@ at the same table.
 
 **Gifts**
 - **Marbles**: drop them behind you, and whoever drives into them spins
+- **Butter**: drop a lump behind you; whoever drives into it slides and wobbles
+- **Rubber ball**: rolls ahead along the road and spins the first car it hits (steer aside or jump to dodge)
+- **Soap bubble**: a bubble round your car that takes the next knock, marbles, butter or ball for you
 - **Spring**: jump over cars and obstacles
 - **Turbo**: full speed ahead. Mostly for those at the back
 - **Joker**: all your points in this race count double. Rare, and blocked for two races after you use it

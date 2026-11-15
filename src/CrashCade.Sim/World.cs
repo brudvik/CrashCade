@@ -17,6 +17,9 @@ public sealed class RaceCar
     public LapTracker Laps { get; private set; }
 
     public string Name { get; set; } = "";
+
+    /// <summary>Colour and hat, as the host settled them.</summary>
+    public CarLook Look { get; set; }
     public bool IsBot { get; set; }
     public BotProfile Bot { get; set; } = BotProfile.Default;
 
@@ -148,6 +151,8 @@ public sealed class World
     private readonly List<HitEffect> _outgoing = [];
     private readonly List<MarblePatch> _patches = [];
     private readonly List<MarblePatch> _newDrops = [];
+    private readonly List<RollingBall> _balls = [];
+    private readonly List<RollingBall> _newBalls = [];
     private readonly HashSet<(int Patch, int Car)> _inPatch = [];
     private readonly List<ScoreEvent> _scoreEvents = [];
     private readonly float[][] _boxReadyAt;
@@ -184,6 +189,12 @@ public sealed class World
     /// </summary>
     public IReadOnlyList<MarblePatch> NewDrops => _newDrops;
 
+    /// <summary>Rubber balls rolling along the road.</summary>
+    public IReadOnlyList<RollingBall> Balls => _balls;
+
+    /// <summary>Balls thrown during the last tick by cars this world simulates; sent to everyone else like <see cref="NewDrops"/>.</summary>
+    public IReadOnlyList<RollingBall> NewBalls => _newBalls;
+
     /// <summary>
     /// Style points earned during the last tick by cars this world simulates (and spins caused by others'
     /// marbles, credited to the marbles' owner). On a network they go to the host, who keeps the score.
@@ -197,10 +208,24 @@ public sealed class World
     public bool BoxReady(int row, int index) => _boxReadyAt[row][index] <= Clock;
 
     /// <summary>Adds marbles dropped in someone else's game. Ignored if already known.</summary>
-    public void AddPatch(int id, int ownerId, Vector2 position, float radius, float lifetime)
+    public void AddPatch(int id, int ownerId, Vector2 position, float radius, float lifetime, DropKind kind = DropKind.Marbles)
     {
         if (_patches.Any(p => p.Id == id)) return;
-        _patches.Add(new MarblePatch(id, ownerId, position, radius, Clock + lifetime, Clock + 1.5f));
+        _patches.Add(new MarblePatch(id, ownerId, position, radius, Clock + lifetime, Clock + 1.5f, kind));
+    }
+
+    /// <summary>Adds a ball thrown in someone else's game, from where it was thrown. Ignored if already known.</summary>
+    public void AddBall(int id, int ownerId, float distance, float lateral, float speed, float lifetime)
+    {
+        if (_balls.Any(b => b.Id == id)) return;
+        _balls.Add(new RollingBall(id, ownerId, Track.Wrap(distance), lateral, speed, Clock, Clock + lifetime));
+    }
+
+    /// <summary>Where a ball is on the ground, and which way it rolls.</summary>
+    public (Vector2 Position, Vector2 Velocity) BallPose(in RollingBall ball)
+    {
+        (Vector2 p, Vector2 t) = Track.SampleAt(ball.Distance);
+        return (p + new Vector2(-t.Y, t.X) * ball.Lateral, t * ball.Speed);
     }
 
     /// <summary>1 = furthest along the race, by race distance.</summary>
@@ -270,6 +295,7 @@ public sealed class World
 
         _patches.Clear();
         _inPatch.Clear();
+        _balls.Clear();
         foreach (float[] row in _boxReadyAt) Array.Clear(row);
     }
 
@@ -284,6 +310,7 @@ public sealed class World
         _hits.Clear();
         _outgoing.Clear();
         _newDrops.Clear();
+        _newBalls.Clear();
         _scoreEvents.Clear();
         float leader = _cars.Count > 0 ? _cars.Max(c => c.Laps.RaceDistance) : 0f;
         // Headwind is measured against cars that can catch up themselves: leaving easy bots behind is no reason to slow down.
@@ -315,6 +342,7 @@ public sealed class World
                     ? Math.Clamp((lead - 25f) / (p.LeaderHeadwindLead - 25f), 0f, 1f) * p.LeaderHeadwindMax
                     : 0f;
 
+                car.State.BubbleTime = MathF.Max(0f, car.State.BubbleTime - TickDelta);
                 CarPhysics.Step(ref car.State, car.Input, p, TickDelta, car.Skill.SpeedScale * (1f + car.State.CatchUp - headwind));
                 TrackCollision.Resolve(ref car.State, p, Track, ref car.TrackHint);
                 TrackHazards.BoostPads(ref car.State, p, Track);
@@ -338,6 +366,7 @@ public sealed class World
 
         ItemBoxes();
         MarblePatches();
+        RollBalls();
 
         for (int i = 0; i < _cars.Count; i++)
         {
@@ -364,7 +393,11 @@ public sealed class World
 
                 if (a.Simulated && b.Simulated)
                 {
+                    CarState beforeA = a.State;
+                    CarState beforeB = b.State;
                     (HitKind onA, HitKind onB) = CarCollision.Resolve(ref a.State, a.Params, ref b.State, b.Params);
+                    if (Absorb(ref a.State, beforeA)) onA = HitKind.Bump;
+                    if (Absorb(ref b.State, beforeB)) onB = HitKind.Bump;
                     if (onA != HitKind.None) _hits.Add(new HitRecord(b.Id, a.Id, onA));
                     if (onB != HitKind.None) _hits.Add(new HitRecord(a.Id, b.Id, onB));
                 }
@@ -382,6 +415,22 @@ public sealed class World
         }
 
         Tick++;
+    }
+
+    /// <summary>A soap bubble takes a spin from a knock: the car only skids, and the bubble bursts.</summary>
+    private static bool Absorb(ref CarState s, in CarState before)
+    {
+        if (before.BubbleTime <= 0f || before.SpinTime > 0f || s.SpinTime <= 0f) return false;
+        s.SpinTime = 0f;
+        s.SpinRate = before.SpinRate;
+        s.DizzyTime = before.DizzyTime;
+        s.Drifting = before.Drifting;
+        s.DriftDirection = before.DriftDirection;
+        s.DriftTime = before.DriftTime;
+        s.SkidTime = MathF.Max(s.SkidTime, 0.3f);
+        s.Events &= ~CarEvents.Spun;
+        s.PopBubble();
+        return true;
     }
 
     /// <summary>Off the edge of a bridge: the car drops into the food and the drive is lost for a moment.</summary>
@@ -461,11 +510,21 @@ public sealed class World
         switch (s.Item)
         {
             case ItemKind.Marbles:
-                int id = (car.Id << 16) | (++car.DropCount & 0xFFFF);
-                Vector2 behind = s.Position - s.Forward * (p.Radius + p.MarbleRadius * 0.7f);
-                var patch = new MarblePatch(id, car.Id, behind, p.MarbleRadius, Clock + p.MarbleLifetime, Clock + 1.5f);
-                _patches.Add(patch);
-                _newDrops.Add(patch);
+                Drop(car, DropKind.Marbles, p.MarbleRadius, p.MarbleLifetime);
+                break;
+            case ItemKind.Butter:
+                Drop(car, DropKind.Butter, p.ButterRadius, p.ButterLifetime);
+                break;
+            case ItemKind.Bubble:
+                s.BubbleTime = p.BubbleTime;
+                break;
+            case ItemKind.Bouncer:
+                int ballId = (car.Id << 16) | (++car.DropCount & 0xFFFF);
+                float start = Track.Wrap(s.TrackDistance + p.Radius + RollingBall.Radius + 0.5f);
+                float speed = MathF.Max(p.BouncerSpeed, s.ForwardSpeed + 12f);
+                var ball = new RollingBall(ballId, car.Id, start, s.Lateral, speed, Clock, Clock + p.BouncerLifetime);
+                _balls.Add(ball);
+                _newBalls.Add(ball);
                 break;
             case ItemKind.Spring:
                 if (s.Airborne) return;
@@ -486,6 +545,60 @@ public sealed class World
 
         s.Events |= CarEvents.ItemUsed;
         s.ShiftItems();
+    }
+
+    private void Drop(RaceCar car, DropKind kind, float radius, float lifetime)
+    {
+        int id = (car.Id << 16) | (++car.DropCount & 0xFFFF);
+        Vector2 behind = car.State.Position - car.State.Forward * (car.Params.Radius + radius * 0.7f);
+        var patch = new MarblePatch(id, car.Id, behind, radius, Clock + lifetime, Clock + 1.5f, kind);
+        _patches.Add(patch);
+        _newDrops.Add(patch);
+    }
+
+    /// <summary>
+    /// Rolls the rubber balls along the road. A ball that reaches a car bursts on it; only a car this world
+    /// simulates is spun by it (others feel it in their own game), and the thrower gets the style points.
+    /// </summary>
+    private void RollBalls()
+    {
+        for (int i = _balls.Count - 1; i >= 0; i--)
+        {
+            RollingBall ball = _balls[i];
+            if (ball.ExpiresAt <= Clock)
+            {
+                _balls.RemoveAt(i);
+                continue;
+            }
+
+            float distance = Track.Wrap(ball.Distance + ball.Speed * TickDelta);
+            (float min, float max) = Track.Features.SafeSpanAt(Track, distance);
+            float lateral = Math.Clamp(ball.Lateral, min + RollingBall.Radius, max - RollingBall.Radius);
+            ball = ball with { Distance = distance, Lateral = lateral };
+            _balls[i] = ball;
+
+            (Vector2 at, Vector2 velocity) = BallPose(ball);
+            foreach (RaceCar car in _cars)
+            {
+                if (car.Id == ball.OwnerId && Clock - ball.ThrownAt < 0.6f) continue;
+                if (car.State.Height > 1.2f || car.State.Falling) continue;
+                float reach = RollingBall.Radius + car.Params.Radius;
+                if (Vector2.DistanceSquared(car.State.Position, at) > reach * reach) continue;
+
+                if (car.Simulated)
+                {
+                    bool wasSpinning = car.State.SpinTime > 0f;
+                    TrackHazards.HitByBouncer(ref car.State, car.Params, velocity);
+                    if (!wasSpinning && car.State.SpinTime > 0f && ball.OwnerId != car.Id && ball.OwnerId < _cars.Count)
+                    {
+                        _scoreEvents.Add(new ScoreEvent(ball.OwnerId, ScoreKind.Spin));
+                    }
+                }
+
+                _balls.RemoveAt(i);
+                break;
+            }
+        }
     }
 
     /// <summary>Fires one stored boost on a press. Boosts fired back to back add up, to at most three boosts' worth.</summary>
@@ -605,6 +718,12 @@ public sealed class World
 
                 if (!_inPatch.Add(key) || !car.Simulated) continue;
                 if (car.Id == patch.OwnerId && Clock < patch.SafeForOwnerUntil) continue;
+                if (patch.Kind == DropKind.Butter)
+                {
+                    TrackHazards.SlipOnButter(ref car.State, car.Params);
+                    continue;
+                }
+
                 bool wasSpinning = car.State.SpinTime > 0f;
                 TrackHazards.SlipOnMarbles(ref car.State, car.Params);
                 if (!wasSpinning && car.State.SpinTime > 0f && patch.OwnerId != car.Id && patch.OwnerId < _cars.Count)

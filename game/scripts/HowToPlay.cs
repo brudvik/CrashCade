@@ -62,10 +62,11 @@ public partial class HowToPlay : CanvasLayer
         Section(right, "Gaver", new Color(0.85f, 0.5f, 1f),
             Loc.F("Kjør gjennom en gaveeske. Trykk {0} for å bruke gaven.", Keys(GameInput.UseItem)),
             Loc.T("Du kan ha tre gaver. Den til venstre brukes først."),
-            Loc.T("KLINKEKULER: andre spinner på dem"),
+            Loc.T("KULER og SMØR: slipp bak deg, så sklir de andre"),
+            Loc.T("BALL: ruller fram og treffer bilen foran"),
+            Loc.T("BOBLE: tåler ett smell"),
             Loc.T("FJÆR: hopp over biler"),
-            Loc.T("TURBO: full fart!"),
-            Loc.T("JOKER: dobbelt poeng i løpet"));
+            Loc.T("TURBO: full fart!   JOKER: dobbelt poeng"));
         Section(right, "Banen", new Color(1f, 0.8f, 0.3f),
             Loc.T("Gule piler gir fart"),
             Loc.T("Boka er en hoppbakke"),
@@ -73,7 +74,7 @@ public partial class HowToPlay : CanvasLayer
             Loc.T("Pass deg for ballen!"),
             Loc.T("Kjøkkenet: hold deg på linjalen over spagettien!"),
             Loc.T("Smør er glatt, sirup er klissete"));
-        Section(right, "Poeng", new Color(0.6f, 1f, 0.45f),
+        Section(left, "Poeng", new Color(0.6f, 1f, 0.45f),
             Loc.T("Du får poeng for plassen din, for hopp, gaver og for å dulte andre."),
             Loc.T("Ligger du bak, får du hjelp til å ta igjen de andre."));
 

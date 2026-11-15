@@ -34,6 +34,13 @@ public sealed class ClientSettings
     /// <summary>How much help those behind get, offline and when hosting: 0 little, 1 normal, 2 a lot.</summary>
     public int CatchUp { get; set; } = 1;
 
+    /// <summary>The car's colour (palette index) and hat (a <see cref="CrashCade.Sim.HatKind"/>).</summary>
+    public int CarColor { get; set; }
+    public int Hat { get; set; }
+
+    /// <summary>The look the player chose, kept inside the palette and the hat list.</summary>
+    public CrashCade.Sim.CarLook Look => CrashCade.Sim.CarLook.From((byte)Math.Clamp(CarColor, 0, 255), (byte)Math.Clamp(Hat, 0, 255));
+
     /// <summary>The track offline and when hosting (a <see cref="CrashCade.Sim.TrackId"/>).</summary>
     public int Track { get; set; }
 

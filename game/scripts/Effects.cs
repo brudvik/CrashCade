@@ -107,6 +107,23 @@ public partial class Effects : Node3D
         Word(position + new Vector3(0, 1.5f, 0), Loc.T("PLASK!"), new Color(1f, 0.55f, 0.2f), 1.5f);
     }
 
+    /// <summary>A soap bubble bursting: a ring of shimmering drops and a "PLOPP!".</summary>
+    public void BubblePop(Vector3 position)
+    {
+        if (Disabled) return;
+        foreach (Color color in new[] { new Color(0.6f, 0.92f, 1f), new Color(1f, 0.65f, 0.95f) })
+        {
+            var drops = Burst(position, 22, 0.6f, color, 0.12f, 0.28f, glow: true);
+            drops.Direction = Vector3.Up;
+            drops.Spread = 90f;
+            drops.InitialVelocityMin = 5f;
+            drops.InitialVelocityMax = 9f;
+            drops.Gravity = new Vector3(0, -6f, 0);
+        }
+
+        Word(position + new Vector3(0, 1.8f, 0), Loc.T("PLOPP!"), new Color(0.65f, 0.92f, 1f), 1.3f);
+    }
+
     /// <summary>A shower of colourful confetti.</summary>
     public void Confetti(Vector3 position, int amount = 160)
     {

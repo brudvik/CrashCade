@@ -49,7 +49,7 @@ public sealed class RaceServer : IDisposable
     private int _raceId;
     private readonly Dictionary<byte, RaceCar> _carByPlayer = [];
     private readonly Dictionary<byte, uint> _lastCarUpdate = [];
-    private byte[] _carColors = [];
+    private CarLook[] _carLooks = [];
     private int[] _carKeys = [];
     private Championship? _series;
     private bool _recorded;
@@ -92,7 +92,8 @@ public sealed class RaceServer : IDisposable
             }
 
             foreach (HitEffect hit in race.World.OutgoingHits) DeliverHit(hit);
-            foreach (MarblePatch drop in race.World.NewDrops) BroadcastDrop(drop, race.Cars[drop.OwnerId].Params.MarbleLifetime, except: null);
+            foreach (MarblePatch drop in race.World.NewDrops) BroadcastDrop(drop, drop.ExpiresAt - race.World.Clock, except: null);
+            foreach (RollingBall ball in race.World.NewBalls) BroadcastBall(ball, ball.ExpiresAt - race.World.Clock, except: null);
             if (_tick % Protocol.SendInterval == 0) BroadcastSnapshot(race);
         }
 
@@ -172,6 +173,9 @@ public sealed class RaceServer : IDisposable
                 case MessageType.ItemDrop:
                     OnDropFromPlayer(player, r);
                     break;
+                case MessageType.BallThrown:
+                    OnBallFromPlayer(player, r);
+                    break;
                 case MessageType.ScoreEvent:
                     OnScoreFromPlayer(player, r);
                     break;
@@ -189,7 +193,13 @@ public sealed class RaceServer : IDisposable
 
         ushort version = r.ReadUShort();
         string name = r.ReadString().Trim();
-        if (version != Protocol.Version)
+        if (version == Protocol.Version)
+        {
+            CarLook wanted = CarLook.From(r.ReadByte(), r.ReadByte());
+            player.Hat = wanted.Hat;
+            player.Color = FreeColor(wanted.Color);
+        }
+        else
         {
             Send(player, _writer.Begin(MessageType.Reject), Delivery.Reliable, w =>
                 w.WriteString($"Hosten har en annen versjon av spillet (protokoll {Protocol.Version}, du har {version})."));
@@ -198,7 +208,6 @@ public sealed class RaceServer : IDisposable
         }
 
         player.Name = name.Length == 0 ? $"Spiller {player.Id}" : name[..Math.Min(name.Length, Protocol.MaxNameLength)];
-        player.Color = LowestFreeColor();
         player.Welcomed = true;
         if (_leaderId == 0) _leaderId = player.Id;
 
@@ -235,12 +244,35 @@ public sealed class RaceServer : IDisposable
     private void OnDropFromPlayer(Player player, ByteReader r)
     {
         int raceId = r.ReadInt();
-        (int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime) = r.ReadMarblePatch();
+        (DropKind kind, int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime) = r.ReadMarblePatch();
         if (raceId != _raceId || _race == null || !_carByPlayer.TryGetValue(player.Id, out RaceCar? car) || owner != car.Id) return;
         if (id >> 16 != car.Id) return;
 
-        _race.World.AddPatch(id, owner, position, radius, lifetime);
-        BroadcastDrop(new MarblePatch(id, owner, position, radius, 0f, 0f), lifetime, except: player);
+        _race.World.AddPatch(id, owner, position, radius, lifetime, kind);
+        BroadcastDrop(new MarblePatch(id, owner, position, radius, 0f, 0f, kind), lifetime, except: player);
+    }
+
+    /// <summary>A player threw a rubber ball: roll it in the host's world (it can hit the bots) and tell everyone else.</summary>
+    private void OnBallFromPlayer(Player player, ByteReader r)
+    {
+        int raceId = r.ReadInt();
+        RollingBall ball = r.ReadBall(out float lifetime);
+        if (raceId != _raceId || _race == null || !_carByPlayer.TryGetValue(player.Id, out RaceCar? car) || ball.OwnerId != car.Id) return;
+        if (ball.Id >> 16 != car.Id) return;
+
+        _race.World.AddBall(ball.Id, ball.OwnerId, ball.Distance, ball.Lateral, ball.Speed, lifetime);
+        BroadcastBall(ball, lifetime, except: player);
+    }
+
+    private void BroadcastBall(RollingBall ball, float lifetime, Player? except)
+    {
+        ByteWriter w = _writer.Begin(MessageType.BallThrown);
+        w.WriteInt(_raceId);
+        w.WriteBall(ball, lifetime);
+        foreach (Player player in _players.Values)
+        {
+            if (player.Welcomed && player != except) _transport.Send(player.Connection, w.Buffer, w.Length, Delivery.Reliable);
+        }
     }
 
     /// <summary>
@@ -308,7 +340,7 @@ public sealed class RaceServer : IDisposable
         int seed = Random.Shared.Next();
         var race = new Race(TrackLayouts.Create(_options.Track), new RaceSettings { Laps = _options.Laps }, seed);
         CarParams parameters = _options.CarParams.Clone();
-        var colors = new List<byte>();
+        var looks = new List<CarLook>();
         var owners = new List<byte>();
         var sentNames = new List<string>();
         var keys = new List<int>();
@@ -323,7 +355,8 @@ public sealed class RaceServer : IDisposable
             RaceCar car = race.AddCar(player.Name, parameters);
             car.Simulated = false;
             _carByPlayer[player.Id] = car;
-            colors.Add(player.Color);
+            car.Look = new CarLook(player.Color, player.Hat);
+            looks.Add(car.Look);
             owners.Add(player.Id);
             sentNames.Add(player.Name);
             keys.Add(player.Id);
@@ -332,21 +365,22 @@ public sealed class RaceServer : IDisposable
 
         if (_options.FillWithBots)
         {
-            var freeColors = new Queue<byte>(Enumerable.Range(0, Protocol.MaxPlayers).Select(i => (byte)i).Except(colors));
+            var freeColors = new Queue<byte>(Enumerable.Range(0, CarLook.ColorCount).Select(i => (byte)i).Except(looks.Select(l => l.Color)));
             for (int i = 0; race.Cars.Count < Math.Min(_options.BotFillTarget, Protocol.MaxPlayers); i++)
             {
                 int bot = i % BotRoster.Count;
                 keys.Add(1000 + bot);
                 string? chosen = _options.BotNames?.Invoke(bot);
-                race.AddCar(BotRoster.NameOf(bot, _options.BotNames), parameters, isBot: true, BotRoster.Profiles[bot], BotSkill.For(_options.BotDifficulty));
+                RaceCar botCar = race.AddCar(BotRoster.NameOf(bot, _options.BotNames), parameters, isBot: true, BotRoster.Profiles[bot], BotSkill.For(_options.BotDifficulty));
                 sentNames.Add(string.IsNullOrWhiteSpace(chosen) ? "" : chosen.Trim()[..Math.Min(chosen.Trim().Length, Protocol.MaxNameLength)]);
-                colors.Add(freeColors.Count > 0 ? freeColors.Dequeue() : (byte)0);
+                botCar.Look = new CarLook(freeColors.Count > 0 ? freeColors.Dequeue() : (byte)0, CarLook.BotHat(bot));
+                looks.Add(botCar.Look);
                 owners.Add(0);
             }
         }
 
         _race = race;
-        _carColors = colors.ToArray();
+        _carLooks = looks.ToArray();
         _carKeys = keys.ToArray();
         foreach (RaceCar car in race.Cars)
         {
@@ -369,7 +403,8 @@ public sealed class RaceServer : IDisposable
         {
             w.WriteString(sentNames[car.Id]);
             w.WriteByte((byte)Math.Min(car.JokerCooldown, 255));
-            w.WriteByte(_carColors[car.Id]);
+            w.WriteByte(_carLooks[car.Id].Color);
+            w.WriteByte((byte)_carLooks[car.Id].Hat);
             w.WriteByte(owners[car.Id]);
         }
 
@@ -426,21 +461,24 @@ public sealed class RaceServer : IDisposable
             w.WriteByte(player.Id);
             w.WriteString(player.Name);
             w.WriteByte(player.Color);
+            w.WriteByte((byte)player.Hat);
             w.WriteBool(player.Ready);
         }
 
         Broadcast(w, Delivery.Reliable);
     }
 
-    private byte LowestFreeColor()
+    /// <summary>The colour the player asked for if nobody has it, else the lowest free one.</summary>
+    private byte FreeColor(byte wanted)
     {
         var used = _players.Values.Where(p => p.Welcomed).Select(p => p.Color).ToHashSet();
-        for (byte c = 0; c < Protocol.MaxPlayers; c++)
+        if (!used.Contains(wanted)) return wanted;
+        for (byte c = 0; c < CarLook.ColorCount; c++)
         {
             if (!used.Contains(c)) return c;
         }
 
-        return 0;
+        return wanted;
     }
 
     private void Broadcast(ByteWriter w, Delivery delivery)
@@ -463,6 +501,7 @@ public sealed class RaceServer : IDisposable
         public byte Id { get; } = id;
         public string Name { get; set; } = "";
         public byte Color { get; set; }
+        public HatKind Hat { get; set; }
         public bool Ready { get; set; }
         public bool Welcomed { get; set; }
     }

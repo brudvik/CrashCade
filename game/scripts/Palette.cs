@@ -18,4 +18,7 @@ public static class Palette
     ];
 
     public static Color Car(int index) => Cars[((index % Cars.Length) + Cars.Length) % Cars.Length];
+
+    /// <summary>Colour names for the menu (Norwegian keys for <see cref="Loc"/>), in palette order.</summary>
+    public static readonly string[] Names = ["Rød", "Blå", "Grønn", "Gul", "Lilla", "Turkis", "Rosa", "Hvit"];
 }

@@ -170,6 +170,14 @@ public static class Synth
         });
     }
 
+    /// <summary>A soap bubble popping: a quick upward bloop with a tiny click.</summary>
+    public static float[] Pop() => Render(0.18f, t =>
+    {
+        float bloop = Sine((380f + 5200f * t) * t) * MathF.Exp(-t * 30f) * 0.5f;
+        float click = t < 0.004f ? (1f - t / 0.004f) * 0.4f : 0f;
+        return bloop + click;
+    });
+
     /// <summary>A bright rising arpeggio for picking up a gift.</summary>
     public static float[] Pickup() => Render(0.35f, t =>
     {

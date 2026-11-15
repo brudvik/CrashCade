@@ -17,10 +17,36 @@ public enum ItemKind : byte
 
     /// <summary>"Joker": this race's points count double. Rare, and blocked for a couple of races after use.</summary>
     Joker = 4,
+
+    /// <summary>"Såpeboble": a bubble round the car that takes the next spin (a hit, marbles, butter or a ball) for you.</summary>
+    Bubble = 5,
+
+    /// <summary>"Smørklatt": a lump of butter dropped behind the car; whoever drives into it slides and wobbles.</summary>
+    Butter = 6,
+
+    /// <summary>"Gummiball": a rubber ball that rolls ahead along the road and spins the first car it hits.</summary>
+    Bouncer = 7,
 }
 
-/// <summary>Marbles lying on the road. <see cref="Id"/> is unique per race: the owner's car id and a counter.</summary>
-public readonly record struct MarblePatch(int Id, int OwnerId, Vector2 Position, float Radius, float ExpiresAt, float SafeForOwnerUntil);
+/// <summary>What lies on the road after someone dropped it.</summary>
+public enum DropKind : byte
+{
+    Marbles = 0,
+    Butter = 1,
+}
+
+/// <summary>Marbles or butter lying on the road. <see cref="Id"/> is unique per race: the owner's car id and a counter.</summary>
+public readonly record struct MarblePatch(int Id, int OwnerId, Vector2 Position, float Radius, float ExpiresAt, float SafeForOwnerUntil, DropKind Kind = DropKind.Marbles);
+
+/// <summary>
+/// A rubber ball rolling ahead along the road. It moves in track coordinates (distance along the centreline and
+/// a fixed lateral offset), so it follows the bends and every game rolls it the same way from where it was thrown.
+/// <see cref="Id"/> is unique per race like a <see cref="MarblePatch"/>.
+/// </summary>
+public readonly record struct RollingBall(int Id, int OwnerId, float Distance, float Lateral, float Speed, float ThrownAt, float ExpiresAt)
+{
+    public const float Radius = 0.9f;
+}
 
 public static class ItemRoll
 {
@@ -38,11 +64,18 @@ public static class ItemRoll
     {
         float behind = cars > 1 ? Math.Clamp((place - 1) / (float)(cars - 1), 0f, 1f) : 0f;
         if (jokerAllowed && jokerRandom < 0.03f + 0.03f * behind) return ItemKind.Joker;
-        float marbles = 1.0f - 0.65f * behind;
-        float spring = 0.6f;
-        float turbo = 0.05f + 1.25f * behind;
-        float roll = random * (marbles + spring + turbo);
-        if (roll < marbles) return ItemKind.Marbles;
-        return roll < marbles + spring ? ItemKind.Spring : ItemKind.Turbo;
+        // Defence for those in front, ways to catch up for those behind.
+        float marbles = 0.7f - 0.5f * behind;
+        float butter = 0.4f - 0.25f * behind;
+        float spring = 0.45f - 0.15f * behind;
+        float bubble = 0.35f - 0.1f * behind;
+        float bouncer = 0.1f + 0.5f * behind;
+        float turbo = 0.05f + 1.55f * behind;
+        float roll = random * (marbles + butter + spring + bubble + bouncer + turbo);
+        if ((roll -= marbles) < 0f) return ItemKind.Marbles;
+        if ((roll -= butter) < 0f) return ItemKind.Butter;
+        if ((roll -= spring) < 0f) return ItemKind.Spring;
+        if ((roll -= bubble) < 0f) return ItemKind.Bubble;
+        return roll < bouncer ? ItemKind.Bouncer : ItemKind.Turbo;
     }
 }

@@ -110,6 +110,7 @@ public partial class Main : Node3D
         };
         _visuals.Impact += _audio.Impact;
         _visuals.Splashed += _audio.Splash;
+        _visuals.BubblePopped += at => _audio.Pop(at);
 
         _speedLines = new SpeedLines { Name = "SpeedLines" };
         AddChild(_speedLines);
@@ -195,6 +196,7 @@ public partial class Main : Node3D
         }
 
         if (_autopilot && HasArg("--hold-boosts")) input = input with { Boost = false, UseItem = false };
+        GiveTestGifts();
         _session.Tick(input, Input.IsActionJustPressed(GameInput.ResetCar));
         ReactToCarEvents();
         RunCrashTest();
@@ -391,6 +393,12 @@ public partial class Main : Node3D
         _menu.CatchUpChanged += level =>
         {
             _settings.CatchUp = level;
+            _settings.Save();
+        };
+        _menu.LookChanged += look =>
+        {
+            _settings.CarColor = look.Color;
+            _settings.Hat = (int)look.Hat;
             _settings.Save();
         };
         _menu.TrackChanged += track =>
@@ -619,6 +627,18 @@ public partial class Main : Node3D
                     case ItemKind.Turbo:
                         _effects.Word(at + new Vector3(0, 1.5f, 0), "TURBO!", UiTheme.Gold);
                         break;
+                    case ItemKind.Bubble:
+                        _audio.Pop(at, 0.55f);
+                        _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("BOBLE!"), new Color(0.65f, 0.92f, 1f));
+                        break;
+                    case ItemKind.Butter:
+                        _audio.Splat(at);
+                        _effects.Word(at + new Vector3(0, 1.5f, 0), Loc.T("SMØR!"), new Color(1f, 0.9f, 0.45f));
+                        break;
+                    case ItemKind.Bouncer:
+                        _audio.Spring(at);
+                        _effects.Word(at + new Vector3(0, 1.5f, 0), "BOING!", new Color(1f, 0.35f, 0.4f));
+                        break;
                     case ItemKind.Joker:
                         _effects.Word(at + new Vector3(0, 1.5f, 0), Loc.T("JOKER x2"), new Color(0.85f, 0.5f, 1f), 1.4f);
                         _audio.Pickup();
@@ -627,6 +647,11 @@ public partial class Main : Node3D
             }
 
             if ((events & CarEvents.MarbleHit) != 0) _audio.Marbles(at);
+            if ((events & CarEvents.BouncerHit) != 0)
+            {
+                _audio.BallHit(at);
+                _effects.Word(at + new Vector3(0, 1.5f, 0), "BONK!", new Color(1f, 0.35f, 0.4f), 1.4f);
+            }
             if ((events & CarEvents.HazardHit) != 0 && car.State.ImpactSpeed > 5f && world.Ball is { } ball
                 && (car.State.Position - ball.Position).Length() < ball.Radius + car.Params.Radius + 0.5f)
             {
@@ -675,6 +700,18 @@ public partial class Main : Node3D
             default:
                 _playroom.SetStartLights(0, false);
                 break;
+        }
+    }
+
+    /// <summary>Test aid (<c>--gift bubble|butter|bouncer|…</c>, offline): cars with an empty gift store get that gift now and then.</summary>
+    private void GiveTestGifts()
+    {
+        if (_session is not OfflineSession offline || offline.View.Phase != RacePhase.Racing) return;
+        if (ArgValue("--gift") is not { } arg || !Enum.TryParse(arg, ignoreCase: true, out ItemKind kind) || kind == ItemKind.None) return;
+        foreach (RaceCar car in offline.Cars)
+        {
+            // Every four seconds or so per car, so there is time to see what each gift does.
+            if (car.State.ItemCount == 0 && (offline.World.Tick + car.Id * 60) % 240 == 0) car.State.AddItem(kind);
         }
     }
 
@@ -762,13 +799,13 @@ public partial class Main : Node3D
 
         if (_client != null && _client.Players.Count > 0)
         {
-            _showcase.ShowLobby(_client.Players.Select(p => (p.Name, (int)p.Color, p.Ready)).ToList(), delta);
+            _showcase.ShowLobby(_client.Players.Select(p => (p.Name, p.Look, p.Ready)).ToList(), delta);
             _camera.Frame(Playroom.PodiumCenter + new Vector3(8f, 2f, 3f), new Vector3(0, 9, 19), delta);
         }
         else
         {
             string name = _menu.PlayerName.Length > 0 ? _menu.PlayerName : PlayerName();
-            _showcase.ShowMenuCar(name, delta);
+            _showcase.ShowMenuCar(name, _settings.Look, delta);
             _camera.Frame(Playroom.PodiumCenter + new Vector3(5.5f, 3f, 0), new Vector3(0, 7, 17), delta);
         }
     }
@@ -779,7 +816,7 @@ public partial class Main : Node3D
         int laps = int.TryParse(ArgValue("--laps"), out int l) ? Math.Clamp(l, 1, 20) : 3;
         int? seed = int.TryParse(ArgValue("--seed"), out int s) ? s : null;
         ApplyCatchUp();
-        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength(), SelectedTrack());
+        _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength(), SelectedTrack(), _settings.Look);
     }
 
     /// <summary>
@@ -818,7 +855,7 @@ public partial class Main : Node3D
 
         _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength(), Track = SelectedTrack(),
             CatchUpLevel = (CatchUpLevel)Math.Clamp(_settings.CatchUp, 0, 2) });
-        _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName()) { BotNames = BotName };
+        _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName(), _settings.Look) { BotNames = BotName };
         _session = _client;
         _menu.SetStatus("");
     }
@@ -881,7 +918,7 @@ public partial class Main : Node3D
         }
 
         _menu.SetStatus("Kobler til hosten via Steam …");
-        _client = new RaceClient(new SteamClientTransport(host), PlayerName()) { BotNames = BotName };
+        _client = new RaceClient(new SteamClientTransport(host), PlayerName(), _settings.Look) { BotNames = BotName };
         _session = _client;
     }
 
@@ -896,7 +933,7 @@ public partial class Main : Node3D
     {
         try
         {
-            _client = new RaceClient(new LiteNetClientTransport(host, port), PlayerName()) { BotNames = BotName };
+            _client = new RaceClient(new LiteNetClientTransport(host, port), PlayerName(), _settings.Look) { BotNames = BotName };
             _session = _client;
             _menu.SetStatus("");
         }

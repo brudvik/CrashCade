@@ -12,6 +12,7 @@ public partial class RaceVisuals : Node3D
 {
     private readonly List<CarVisual> _visuals = [];
     private readonly List<bool> _sunk = [];
+    private readonly List<bool> _bubbled = [];
     private IRaceSession? _session;
     private int _generation = -1;
     private Effects _effects = null!;
@@ -26,6 +27,9 @@ public partial class RaceVisuals : Node3D
 
     /// <summary>A car fell into the food (where). Used for sound.</summary>
     public event Action<Vector3>? Splashed;
+
+    /// <summary>A car's soap bubble burst here.</summary>
+    public event Action<Vector3>? BubblePopped;
 
     public IReadOnlyList<CarVisual> Visuals => _visuals;
 
@@ -53,7 +57,7 @@ public partial class RaceVisuals : Node3D
         foreach (RaceCar car in session.Cars)
         {
             var visual = new CarVisual { Name = $"Car{car.Id}" };
-            visual.Build(Palette.Car(session.ColorIndexOf(car)), car.Name);
+            visual.Build(Palette.Car(car.Look.Color), car.Name, car.Look.Hat);
             visual.Impact += (position, strength, kind) =>
             {
                 if (Quiet) return;
@@ -67,6 +71,7 @@ public partial class RaceVisuals : Node3D
             AddChild(visual);
             _visuals.Add(visual);
             _sunk.Add(false);
+            _bubbled.Add(false);
         }
 
         return true;
@@ -99,6 +104,17 @@ public partial class RaceVisuals : Node3D
             }
 
             _sunk[i] = sunk;
+
+            // Bubbles burst on a hit or when they run out; remote cars only show the flag, so watch for it going.
+            bool bubble = state.BubbleTime > 0f;
+            if (!bubble && _bubbled[i] && !Quiet)
+            {
+                Vector3 at = visual.Position + new Vector3(0, 0.9f, 0);
+                _effects.BubblePop(at);
+                BubblePopped?.Invoke(at);
+            }
+
+            _bubbled[i] = bubble;
             _skids.Track(visual, visual.ToGlobal(new Vector3(-0.92f, 0, 0.8f)), visual.ToGlobal(new Vector3(-0.92f, 0, -0.8f)), visual.Skidding && !sunk);
             _playroom.CheerNear(visual.Position, visual.Speed);
         }
@@ -113,6 +129,7 @@ public partial class RaceVisuals : Node3D
         foreach (CarVisual visual in _visuals) visual.QueueFree();
         _visuals.Clear();
         _sunk.Clear();
+        _bubbled.Clear();
         _skids?.Clear();
         _session = null;
         _generation = -1;

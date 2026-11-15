@@ -118,6 +118,7 @@ public partial class TrackProps : Node3D
         UpdateTrain(world, hazardTime, delta);
         UpdateBall(world, hazardTime);
         UpdateMarbles(world);
+        UpdateBalls(world, alpha);
     }
 
     // ---------------------------------------------------------------- building
@@ -434,7 +435,7 @@ public partial class TrackProps : Node3D
         {
             if (!_marbles.TryGetValue(patch.Id, out Node3D? node))
             {
-                node = MarbleCluster(patch);
+                node = patch.Kind == DropKind.Butter ? ButterLump(patch) : MarbleCluster(patch);
                 AddChild(node);
                 _marbles[patch.Id] = node;
             }
@@ -442,6 +443,97 @@ public partial class TrackProps : Node3D
             float left = patch.ExpiresAt - world!.Clock;
             node.Scale = Vector3.One * Mathf.Clamp(left, 0.05f, 1f);
         }
+    }
+
+    private readonly Dictionary<int, Node3D> _rubberBalls = [];
+
+    /// <summary>Rubber balls bouncing along the road, drawn between ticks.</summary>
+    private void UpdateBalls(World? world, float alpha)
+    {
+        IReadOnlyList<RollingBall> balls = world?.Balls ?? [];
+        foreach (int id in _rubberBalls.Keys.Where(id => balls.All(b => b.Id != id)).ToList())
+        {
+            _rubberBalls[id].QueueFree();
+            _rubberBalls.Remove(id);
+        }
+
+        foreach (RollingBall ball in balls)
+        {
+            if (!_rubberBalls.TryGetValue(ball.Id, out Node3D? node))
+            {
+                node = RubberBall();
+                AddChild(node);
+                _rubberBalls[ball.Id] = node;
+            }
+
+            RollingBall ahead = ball with { Distance = world!.Track.Wrap(ball.Distance + ball.Speed * alpha * World.TickDelta) };
+            (System.Numerics.Vector2 at, System.Numerics.Vector2 velocity) = world.BallPose(ahead);
+            float age = world.Clock - ball.ThrownAt + alpha * World.TickDelta;
+            float bounce = MathF.Abs(MathF.Sin(age * 7f)) * 1.1f * MathF.Exp(-age * 0.25f);
+            node.Position = at.ToGodot(RollingBall.Radius + bounce);
+            node.Rotation = new Vector3(0, -MathF.Atan2(velocity.Y, velocity.X), 0);
+            Node3D spin = node.GetChild<Node3D>(0);
+            spin.Rotation = new Vector3(0, 0, -age * ball.Speed / RollingBall.Radius);
+        }
+    }
+
+    private static Node3D RubberBall()
+    {
+        var root = new Node3D { Name = "RubberBall" };
+        var spin = new Node3D();
+        root.AddChild(spin);
+        float r = RollingBall.Radius;
+        spin.AddChild(new MeshInstance3D
+        {
+            Mesh = new SphereMesh { Radius = r, Height = r * 2f },
+            MaterialOverride = Toon.Paint(new Color(1f, 0.25f, 0.3f)),
+        });
+        spin.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = r * 1.01f, BottomRadius = r * 1.01f, Height = r * 0.45f },
+            MaterialOverride = Toon.Paint(new Color(1f, 0.85f, 0.2f)),
+            RotationDegrees = new Vector3(90, 0, 0),
+        });
+        spin.AddChild(new MeshInstance3D
+        {
+            Mesh = new SphereMesh { Radius = r * 0.25f, Height = r * 0.5f },
+            MaterialOverride = Toon.Paint(new Color(1f, 1f, 1f)),
+            Position = new Vector3(r * 0.55f, r * 0.55f, r * 0.45f),
+        });
+        return root;
+    }
+
+    /// <summary>A dropped lump of butter: a glossy smear with the pat on top.</summary>
+    private static Node3D ButterLump(MarblePatch patch)
+    {
+        var root = new Node3D { Name = "Butter", Position = patch.Position.ToGodot() };
+        var rng = new Random(patch.Id);
+        var butter = Toon.Material(new Color(1f, 0.9f, 0.45f), 0.3f);
+        var shine = Toon.Material(new Color(1f, 0.97f, 0.8f), 0.1f);
+        for (int i = 0; i < 4; i++)
+        {
+            float angle = rng.NextSingle() * Mathf.Tau;
+            float r = patch.Radius * (0.45f + rng.NextSingle() * 0.3f);
+            float off = i == 0 ? 0f : patch.Radius * 0.35f;
+            root.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = r, BottomRadius = r, Height = 0.05f, RadialSegments = 20 },
+                MaterialOverride = i == 3 ? shine : butter,
+                Position = new Vector3(MathF.Cos(angle) * off, 0.04f + i * 0.004f, MathF.Sin(angle) * off),
+                Scale = new Vector3(1f + rng.NextSingle() * 0.5f, 1f, 1f),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            });
+        }
+
+        root.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(1.0f, 0.45f, 0.7f) },
+            MaterialOverride = butter,
+            Position = new Vector3(0, 0.25f, 0),
+            RotationDegrees = new Vector3(6, rng.NextSingle() * 360f, -8),
+        });
+        root.Scale = Vector3.One * 0.2f;
+        return root;
     }
 
     private Node3D MarbleCluster(MarblePatch patch)

@@ -341,21 +341,24 @@ public class GameplayTests
     }
 
     [Fact]
-    public void Easy_bots_are_slower_get_no_catch_up_and_keep_their_marbles()
+    public void Easy_bots_are_slower_get_no_catch_up_and_keep_their_marbles_from_those_behind()
     {
         var world = new World(TrackLayouts.Toybox());
         RaceCar leader = world.AddCar(new CarParams());
         RaceCar easy = world.AddCar(new CarParams());
+        RaceCar chaser = world.AddCar(new CarParams());
         easy.IsBot = true;
         easy.Skill = BotSkill.For(BotDifficulty.Easy);
         Place(world, leader, 400f);
         Place(world, easy, 300f, 0f, 0f);
+        Place(world, chaser, 260f, 0f, 0f);
         easy.State.Item = ItemKind.Marbles;
 
         float fastest = 0f;
         Run(world, 3f, () =>
         {
             leader.Input = default;
+            chaser.Input = AutoPilot.Drive(chaser, world);
             easy.Input = AutoPilot.Drive(easy, world);
             fastest = MathF.Max(fastest, easy.State.ForwardSpeed);
         });

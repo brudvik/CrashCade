@@ -20,7 +20,7 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   and `RaceStart`. `KitchenTests` checks every layout's curve radii (> 13 m) and spacing.
   Gameplay: `TrackFeatures` (boost pads, narrowings, ramps, gift-box rows, train crossing, ball ranges, bridges with
   no rails — off the deck the car falls in (`CarState.FallTime`, negative `Height`) and is put back — and butter/syrup
-  `SurfacePatch`es; placed in `TrackLayouts`), `Hazards` (train + ball schedule from race time and a seed), `Items` (marbles, spring, turbo;
+  `SurfacePatch`es; placed in `TrackLayouts`), `Hazards` (train + ball schedule from race time and a seed), `Items` (marbles, butter, rubber ball, soap bubble, spring, turbo, joker;
   position-weighted roll), `TrackHazards` (what they do to a car). Catch-up ("medvind") and slipstream live in `World`.
   Bot difficulty (`BotDifficulty` → `BotSkill`: speed scale, share of catch-up, marbles, item delay, how hard it steers around cars — Easy/Normal avoid, Hard rams) is chosen in
   the main menu and applies offline and to the host's bots. Easy must stay winnable for small children.
@@ -65,7 +65,7 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   (`game/assets/music/ka-brudvik-crashcade-theme.mp3`, "CrashCade Theme" by Kjell Arne Brudvik), with the old
   synth loop as fallback. `GameAudio` plays them (buses Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
 - Logo and icon: `game/assets/logo` (menu logo, start-up `LogoIntro`, boot splash, window/exe icon). `--no-intro` skips the intro.
-- Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--howto`, `--open-pause` (open those panels), `--tuning` (tuning panel outside the editor), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts through corners), `--hold-boosts` (autopilot keeps its boosts and gifts, to see the HUD fill up), `--laps N` (offline), `--crash-test`
+- Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--howto`, `--open-pause` (open those panels), `--tuning` (tuning panel outside the editor), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts through corners), `--hold-boosts` (autopilot keeps its boosts and gifts, to see the HUD fill up), `--gift bubble|butter|bouncer|…` (offline: every car gets that gift now and then), `--laps N` (offline), `--crash-test`
   (a bot T-bones you after the start), `--screenshot-interval S`, `--perf` (frame times, printed every 10 s —
   printing to the console every second caused the very stutter it measured), and `--no-fx/--no-skids/
   --no-outline/--no-shadows/--no-audio/--no-vsync` to isolate costs. F3 in game shows FPS and the slowest frame.
@@ -114,10 +114,18 @@ Friends play remotely, and the game must not depend on servers the author runs.
 - MVP netcode: each client is authoritative for its own car; the host owns the `Race` (phases, laps, results, later power-ups).
   Remote cars are interpolated ~100 ms behind. Sends are 60 Hz; the render clock is corrected gently
   (see `RaceClient.AdvanceRenderClock`) — aggressive correction caused visible stutter.
-- Bump `Protocol.Version` whenever a message layout changes (now 8).
+- Bump `Protocol.Version` whenever a message layout changes (now 9).
 - Train and ball need no messages: every game computes them from `World.HazardTime` (the host's race clock) and
-  the seed sent in `RaceStart`. Gift boxes and item rolls are local to each game. Dropped marbles are the only
-  synced item (`MessageType.ItemDrop`, player → host → everyone else). Car height (jumps) travels in `CarState`.
+  the seed sent in `RaceStart`. Gift boxes and item rolls are local to each game. Dropped marbles and butter
+  (`MessageType.ItemDrop`, a `MarblePatch` with a `DropKind`) and rubber balls (`MessageType.BallThrown`) go player →
+  host → everyone else. A `RollingBall` moves in track coordinates (distance + fixed lateral), so every game rolls it
+  the same way from the throw; like marbles, a ball only affects the car in its own game (the victim decides), and
+  the thrower gets the style points. The soap bubble (`CarState.BubbleTime`, a flag on the wire) takes the next spin:
+  marbles, butter, balls and the beach ball check `PopBubble`, local car knocks are undone by `World.Absorb`, and
+  `HitEffect.ApplyTo` pops it for knocks from other players. Car height (jumps) travels in `CarState`.
+- Car looks (`CarLook`: palette colour + `HatKind`, both bytes, only append hats): chosen in the menu and sent in
+  `Hello`; the host keeps the wanted colour if it is free, else the lowest free one, and sends looks in `Lobby` and
+  `RaceStart` (`RaceCar.Look`). Bots get a fixed hat each (`CarLook.BotHat`). Hats are built in `CarHats`.
 - Car-on-car knocks (`CarCollision`): attacker/victim, where the victim was hit (bump/skid, rear push, side spin,
   PIT on a rear corner, head-on), boost counts as extra mass, protection after a spin, wall graze vs slam.
   Online the **attacker decides**: only the attacker sees the victim as it was before the hit, so its `World`

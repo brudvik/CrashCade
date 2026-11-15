@@ -86,6 +86,12 @@ public sealed class CarParams
     [Tunable(2, 20, "Gjenstander", "Fjærsprett-fart opp")] public float SpringJumpSpeed = 11f;
     [Tunable(2, 30, "Gjenstander", "Klinkekuler varer (s)")] public float MarbleLifetime = 10f;
     [Tunable(0.5f, 5, "Gjenstander", "Klinkekuler radius (m)")] public float MarbleRadius = 2.2f;
+    [Tunable(2, 30, "Gjenstander", "Såpeboble varer (s)")] public float BubbleTime = 10f;
+    [Tunable(2, 30, "Gjenstander", "Smørklatt varer (s)")] public float ButterLifetime = 12f;
+    [Tunable(0.5f, 5, "Gjenstander", "Smørklatt radius (m)")] public float ButterRadius = 1.9f;
+    [Tunable(0.3f, 3, "Gjenstander", "Smørklatt: skli (s)")] public float ButterSlideTime = 1.1f;
+    [Tunable(10, 80, "Gjenstander", "Gummiball fart (m/s)")] public float BouncerSpeed = 44f;
+    [Tunable(1, 8, "Gjenstander", "Gummiball varer (s)")] public float BouncerLifetime = 3.5f;
     [Tunable(0, 4, "Gjenstander", "Ny gave etter (s)")] public float ItemBoxRespawn = 2.5f;
 
     public CarParams Clone() => (CarParams)MemberwiseClone();

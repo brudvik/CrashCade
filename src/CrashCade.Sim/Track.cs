@@ -115,6 +115,9 @@ public sealed class Track
     }
 
     /// <summary>Centreline position and driving direction at a distance along the track (wraps around).</summary>
+    /// <summary>A distance along the centreline brought into [0, <see cref="Length"/>).</summary>
+    public float Wrap(float distance) => ((distance % Length) + Length) % Length;
+
     public (Vector2 Position, Vector2 Tangent) SampleAt(float distance)
     {
         float d = distance % Length;

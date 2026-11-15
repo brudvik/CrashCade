@@ -26,8 +26,6 @@ public interface IRaceSession : IDisposable
     /// <summary>The car tuning the local car drives with.</summary>
     CarParams? LocalParams { get; }
 
-    int ColorIndexOf(RaceCar car);
-
     /// <summary>Where to draw a car this frame. <paramref name="alpha"/> is how far we are towards the next tick.</summary>
     CarState GetRenderState(RaceCar car, float alpha);
 
@@ -49,15 +47,18 @@ public sealed class OfflineSession : IRaceSession
     /// <param name="seed">Train and ball schedule; random if null.</param>
     /// <param name="botNames">Name for each bot by index (null or empty: the fallback name).</param>
     public OfflineSession(string playerName, CarParams parameters, int laps = 3, int? seed = null, Func<int, string?>? botNames = null,
-        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1, TrackId track = TrackId.Toybox)
+        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1, TrackId track = TrackId.Toybox, CarLook look = default)
     {
         _series = new Championship(seriesLength);
         _race = new Race(TrackLayouts.Create(track), new RaceSettings { Laps = laps }, seed ?? Random.Shared.Next());
         LocalParams = parameters;
         LocalCar = _race.AddCar(playerName, parameters);
+        LocalCar.Look = look;
+        var freeColors = new Queue<byte>(Enumerable.Range(0, CarLook.ColorCount).Select(c => (byte)c).Where(c => c != look.Color));
         for (int i = 0; i < 3; i++)
         {
-            _race.AddCar(BotRoster.NameOf(i, botNames), parameters, isBot: true, BotRoster.Profiles[i], BotSkill.For(difficulty));
+            RaceCar bot = _race.AddCar(BotRoster.NameOf(i, botNames), parameters, isBot: true, BotRoster.Profiles[i], BotSkill.For(difficulty));
+            bot.Look = new CarLook(freeColors.Dequeue(), CarLook.BotHat(i));
         }
     }
 
@@ -70,8 +71,6 @@ public sealed class OfflineSession : IRaceSession
     public RaceCar LocalCar { get; }
     public CarParams LocalParams { get; }
     public int RaceGeneration => 1;
-
-    public int ColorIndexOf(RaceCar car) => car.Id;
 
     public CarState GetRenderState(RaceCar car, float alpha) => CarState.Lerp(car.PreviousState, car.State, alpha);
 

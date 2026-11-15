@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 8;
+    public const ushort Version = 9;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;
@@ -35,6 +35,9 @@ public enum MessageType : byte
 
     // Player → host: style points earned in the player's own game.
     ScoreEvent = 7,
+
+    // Both ways: a rubber ball thrown (player → host → everyone else).
+    BallThrown = 8,
 
     // Host → player
     Welcome = 10,
@@ -195,7 +198,8 @@ public static class Codec
         w.WriteFloat(s.Heading);
         w.WriteFloat(s.YawRate);
         w.WriteByte((byte)((s.Drifting ? 1 : 0) | (s.DriftDirection < 0 ? 2 : 0)
-            | (s.SkidTime > 0f ? 4 : 0) | (s.SpinTime > 0f ? 8 : 0) | (s.ProtectedTime > 0f ? 16 : 0)));
+            | (s.SkidTime > 0f ? 4 : 0) | (s.SpinTime > 0f ? 8 : 0) | (s.ProtectedTime > 0f ? 16 : 0)
+            | (s.BubbleTime > 0f ? 32 : 0)));
         w.WriteFloat(s.DriftTime);
         w.WriteFloat(s.BoostTime);
         w.WriteFloat(steer);
@@ -227,6 +231,7 @@ public static class Codec
         s.SkidTime = (flags & 4) != 0 ? 0.1f : 0f;
         s.SpinTime = (flags & 8) != 0 ? 0.1f : 0f;
         s.ProtectedTime = (flags & 16) != 0 ? 0.1f : 0f;
+        s.BubbleTime = (flags & 32) != 0 ? 0.1f : 0f;
         return s;
     }
 
@@ -259,6 +264,7 @@ public static class Codec
 
     public static void WriteMarblePatch(this ByteWriter w, in MarblePatch patch, float lifetime)
     {
+        w.WriteByte((byte)patch.Kind);
         w.WriteInt(patch.Id);
         w.WriteByte((byte)patch.OwnerId);
         w.WriteVector2(patch.Position);
@@ -266,15 +272,39 @@ public static class Codec
         w.WriteFloat(lifetime);
     }
 
-    public static (int Id, int Owner, System.Numerics.Vector2 Position, float Radius, float Lifetime) ReadMarblePatch(this ByteReader r)
+    public static (DropKind Kind, int Id, int Owner, System.Numerics.Vector2 Position, float Radius, float Lifetime) ReadMarblePatch(this ByteReader r)
     {
+        var kind = (DropKind)r.ReadByte();
+        if (!Enum.IsDefined(kind)) throw new InvalidDataException("Unknown drop kind.");
         int id = r.ReadInt();
         int owner = r.ReadByte();
         System.Numerics.Vector2 position = r.ReadVector2();
         float radius = Math.Clamp(r.ReadFloat(), 0.2f, 6f);
         float lifetime = Math.Clamp(r.ReadFloat(), 0f, 30f);
         if (float.IsNaN(position.X) || float.IsNaN(position.Y)) throw new InvalidDataException("Bad drop position.");
-        return (id, owner, position, radius, lifetime);
+        return (kind, id, owner, position, radius, lifetime);
+    }
+
+    public static void WriteBall(this ByteWriter w, in RollingBall ball, float lifetime)
+    {
+        w.WriteInt(ball.Id);
+        w.WriteByte((byte)ball.OwnerId);
+        w.WriteFloat(ball.Distance);
+        w.WriteFloat(ball.Lateral);
+        w.WriteFloat(ball.Speed);
+        w.WriteFloat(lifetime);
+    }
+
+    public static RollingBall ReadBall(this ByteReader r, out float lifetime)
+    {
+        int id = r.ReadInt();
+        int owner = r.ReadByte();
+        float distance = r.ReadFloat();
+        float lateral = Math.Clamp(r.ReadFloat(), -50f, 50f);
+        float speed = Math.Clamp(r.ReadFloat(), 0f, 120f);
+        lifetime = Math.Clamp(r.ReadFloat(), 0f, 10f);
+        if (!float.IsFinite(distance) || !float.IsFinite(lateral) || !float.IsFinite(speed)) throw new InvalidDataException("Bad ball.");
+        return new RollingBall(id, owner, distance, lateral, speed, 0f, 0f);
     }
 
     /// <summary>A car's points this race and in the championship (style points to a quarter point).</summary>

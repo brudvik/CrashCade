@@ -317,6 +317,9 @@ public partial class Hud : CanvasLayer
         ItemKind.Spring => "FJÆRSPRETT",
         ItemKind.Turbo => "TURBO",
         ItemKind.Joker => "JOKER",
+        ItemKind.Bubble => "SÅPEBOBLE",
+        ItemKind.Butter => "SMØRKLATT",
+        ItemKind.Bouncer => "GUMMIBALL",
         _ => "",
     });
 
@@ -326,6 +329,9 @@ public partial class Hud : CanvasLayer
         ItemKind.Spring => "FJÆR",
         ItemKind.Turbo => "TURBO",
         ItemKind.Joker => "JOKER",
+        ItemKind.Bubble => "BOBLE",
+        ItemKind.Butter => "SMØR",
+        ItemKind.Bouncer => "BALL",
         _ => "",
     });
 
@@ -334,6 +340,9 @@ public partial class Hud : CanvasLayer
         ItemKind.Marbles => new Color(0.3f, 0.6f, 1f),
         ItemKind.Spring => new Color(0.4f, 0.8f, 0.3f),
         ItemKind.Joker => new Color(0.7f, 0.35f, 0.95f),
+        ItemKind.Bubble => new Color(0.4f, 0.85f, 0.95f),
+        ItemKind.Butter => new Color(0.95f, 0.8f, 0.25f),
+        ItemKind.Bouncer => new Color(1f, 0.3f, 0.4f),
         _ => new Color(1f, 0.58f, 0.15f),
     };
 
@@ -831,10 +840,10 @@ public partial class Minimap : Control
         foreach (RaceCar car in session.Cars)
         {
             if (car == local) continue;
-            _dots.Add((_map(car.State.Position), Palette.Car(session.ColorIndexOf(car)), false));
+            _dots.Add((_map(car.State.Position), Palette.Car(car.Look.Color), false));
         }
 
-        _dots.Add((_map(local.State.Position), Palette.Car(session.ColorIndexOf(local)), true));
+        _dots.Add((_map(local.State.Position), Palette.Car(local.Look.Color), true));
         QueueRedraw();
     }
 

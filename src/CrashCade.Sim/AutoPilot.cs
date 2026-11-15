@@ -108,15 +108,50 @@ public static class AutoPilot
             input = input with { Boost = true };
         }
 
-        if (!cruise && car.State.Item != ItemKind.None && (car.State.Item != ItemKind.Marbles || car.Skill.DropsMarbles))
+        if (!cruise && car.State.Item != ItemKind.None)
         {
             // Bots fire on a car-specific delay, toggling the button so each press counts.
             float delay = car.Skill.ItemDelay + (car.Id % 3) * 0.8f;
-            bool fire = car.State.ItemHeldTime > delay && world.Tick % 2 == 0;
+            bool fire = car.State.ItemHeldTime > delay && world.Tick % 2 == 0 && WantsToUse(car, world, delay);
             input = input with { UseItem = fire };
         }
 
         return input;
+    }
+
+    /// <summary>
+    /// Whether the gift in front of the store is worth using now. Something dropped goes in front of a car close
+    /// behind (easy bots only drop it with nobody near, so it doesn't block the gifts behind it); the rubber ball
+    /// waits for a car ahead in line. A gift held too long is used anyway.
+    /// </summary>
+    private static bool WantsToUse(RaceCar car, World world, float delay)
+    {
+        float held = car.State.ItemHeldTime;
+        switch (car.State.Item)
+        {
+            case ItemKind.Marbles:
+            case ItemKind.Butter:
+                if (!car.Skill.DropsMarbles) return !AnyCarWithin(car, world, -60f, 0f, float.MaxValue);
+                return AnyCarWithin(car, world, -25f, -3f, float.MaxValue) || held > delay + 8f;
+            case ItemKind.Bouncer:
+                return AnyCarWithin(car, world, 6f, 55f, 2.5f) || held > delay + 8f;
+            default:
+                return true;
+        }
+    }
+
+    /// <summary>Another car between <paramref name="from"/> and <paramref name="to"/> metres ahead (negative = behind), within a lateral offset.</summary>
+    private static bool AnyCarWithin(RaceCar car, World world, float from, float to, float lateral)
+    {
+        foreach (RaceCar other in world.Cars)
+        {
+            if (other == car || other.Finished) continue;
+            float ahead = TrackFeatures.Delta(world.Track, car.State.TrackDistance, other.State.TrackDistance);
+            if (ahead < from || ahead > to) continue;
+            if (MathF.Abs(other.State.Lateral - car.State.Lateral) <= lateral) return true;
+        }
+
+        return false;
     }
 
     /// <summary>
