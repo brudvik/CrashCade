@@ -65,6 +65,21 @@ public static class AutoPilot
         float margin = MathF.Min(2.5f, (maxLateral - minLateral) / 2f);
         float wanted = bot.LateralOffset + bot.LineWobble * MathF.Sin(aheadDistance * 0.03f);
         float lateral = Math.Clamp(wanted, minLateral + margin, maxLateral - margin);
+
+        // Steer round a drain coming up: pass it on whichever side is nearer the line we want.
+        foreach (Drain drain in track.Features.Drains)
+        {
+            float ahead = TrackFeatures.Delta(track, q.Distance, drain.Distance);
+            if (ahead < -drain.Radius || ahead > 30f) continue;
+            float clear = drain.Radius + 1.2f;
+            if (MathF.Abs(lateral - drain.Lateral) >= clear) continue;
+            float left = drain.Lateral - clear;
+            float right = drain.Lateral + clear;
+            bool leftFits = left >= minLateral + 1.5f;
+            bool rightFits = right <= maxLateral - 1.5f;
+            lateral = leftFits && (!rightFits || MathF.Abs(wanted - left) < MathF.Abs(wanted - right)) ? left : rightFits ? right : lateral;
+        }
+
         target += new Vector2(-tangent.Y, tangent.X) * lateral;
 
         Vector2 toTarget = target - s.Position;
@@ -109,6 +124,19 @@ public static class AutoPilot
             input = input with { Boost = true };
         }
 
+        // Ink on the windscreen: the bot can't see where it's going and wanders.
+        if (car.State.InkTime > 0f)
+        {
+            float wander = MathF.Sin((float)world.Tick * 0.09f + car.Id * 1.7f) * 0.2f;
+            input = input with { Steer = Math.Clamp(input.Steer + wander, -1f, 1f), Throttle = input.Throttle * 0.9f };
+        }
+
+        // Now and then a toot at the car just ahead.
+        if (!cruise && world.Tick % 300 == (car.Id * 47) % 300 && AnyCarWithin(car, world, 3f, 12f, 3f))
+        {
+            input = input with { Horn = true };
+        }
+
         if (!cruise && car.State.Item != ItemKind.None)
         {
             // Bots fire on a car-specific delay, toggling the button so each press counts.
@@ -135,9 +163,14 @@ public static class AutoPilot
 
         CarState s = car.State;
         (float wallMin, float wallMax, _, _) = track.Features.WallsAt(track, s.TrackDistance);
-        bool atWall = s.Lateral < wallMin + 2.5f || s.Lateral > wallMax - 2.5f;
+        // In a tunnel the round wall starts further in, and pushes back: stuck against it counts too.
+        float reach = track.Features.TunnelAt(track, s.TrackDistance) != null ? Tunnel.CurveWidth + car.Params.Radius + 0.5f : 2.5f;
+        bool atWall = s.Lateral < wallMin + reach || s.Lateral > wallMax - reach;
         (_, Vector2 tangent) = track.SampleAt(s.TrackDistance);
-        bool facingAway = Vector2.Dot(s.Forward, tangent) < 0.5f;
+        // Facing far from the way on, or nosing into the wall it is against (at a standstill a car can't turn).
+        float side = s.Lateral > 0f ? 1f : -1f;
+        var towardsWall = new Vector2(-tangent.Y, tangent.X) * side;
+        bool facingAway = Vector2.Dot(s.Forward, tangent) < 0.5f || Vector2.Dot(s.Forward, towardsWall) > 0.25f;
         bool stuck = atWall && facingAway && s.Velocity.Length() < 2f && !s.Airborne && !s.Falling;
         car.BotStuckTime = stuck ? car.BotStuckTime + World.TickDelta : 0f;
         if (car.BotStuckTime < 0.5f) return null;
@@ -174,12 +207,18 @@ public static class AutoPilot
             case ItemKind.Marbles:
             case ItemKind.Butter:
             case ItemKind.FakeBox:
+            case ItemKind.SandBucket:
                 // Not on a bridge or just before one: a car spun there falls in, and that's no fun to watch bots do.
                 if (NearBridge(world.Track, car.State.TrackDistance)) return false;
                 if (!car.Skill.DropsMarbles) return !AnyCarWithin(car, world, -60f, 0f, float.MaxValue);
                 return AnyCarWithin(car, world, -25f, -3f, float.MaxValue) || held > delay + 8f;
             case ItemKind.Bouncer:
                 return AnyCarWithin(car, world, 6f, 55f, 2.5f) || held > delay + 8f;
+            case ItemKind.Magnet:
+                return AnyCarWithin(car, world, 10f, car.Params.MagnetRange * 0.8f, float.MaxValue) || held > delay + 8f;
+            case ItemKind.Ink:
+            case ItemKind.Shrink:
+                return world.FrontTarget(car) != null;
             default:
                 return true;
         }
@@ -214,7 +253,7 @@ public static class AutoPilot
         float throttle = 1f;
         foreach (RaceCar other in world.Cars)
         {
-            if (other == car || other.State.Height > 0.5f || other.State.Falling) continue;
+            if (other == car || other.State.Height > 0.5f || other.State.Falling || MathF.Abs(other.State.Ground - s.Ground) > 1.5f) continue;
             Vector2 d = other.State.Position - s.Position;
             float along = Vector2.Dot(d, forward);
             float side = Vector2.Dot(d, right);

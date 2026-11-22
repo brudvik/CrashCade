@@ -53,10 +53,12 @@ public partial class HowToPlay : CanvasLayer
         KeyRow(keys, GameInput.Drift, "Hold inne i svingen: bilen sklir rundt. Slipp: du får en boost!");
         KeyRow(keys, GameInput.Boost, "Fyr av en lagret boost (maks 3)");
         KeyRow(keys, GameInput.UseItem, "Bruk gaven");
+        KeyRow(keys, GameInput.Horn, "Tut! Hver lue har sitt eget horn");
+        KeyRow(keys, GameInput.CycleCamera, "Bytt kamera: ovenfra, bakfra eller fra førersetet");
         KeyRow(keys, GameInput.ResetCar, "Tilbake på banen");
         KeyRow(keys, "Esc", "Pause");
         left.AddChild(new Control { CustomMinimumSize = new Vector2(0, 8) });
-        Lines(left, Loc.T("Håndkontroller: RT gass · LT brems · stikke styr · RB skli · LB boost · X gave · Start pause"));
+        Lines(left, Loc.T("Håndkontroller: RT gass · LT brems · stikke styr · RB skli · LB boost · X gave · ↑ horn · R3 kamera · Start pause"));
         left.AddChild(new Control { CustomMinimumSize = new Vector2(0, 8) });
 
         Section(right, "Gaver", new Color(0.85f, 0.5f, 1f),
@@ -67,6 +69,8 @@ public partial class HowToPlay : CanvasLayer
             Loc.T("BOBLE: tåler ett smell"),
             Loc.T("FJÆR: hopp over biler"),
             Loc.T("TURBO: full fart!   JOKER: dobbelt poeng"),
+            Loc.T("MAGNET: drar deg mot bilen foran"),
+            Loc.T("BLEKK og KRYMP: rammer den som leder"),
             Loc.T("FALSK GAVE: slipp den bak deg. Den som kjører på, spinner!"));
         Section(right, "Banen", new Color(1f, 0.8f, 0.3f),
             Loc.T("Gule piler gir fart"),
@@ -75,6 +79,9 @@ public partial class HowToPlay : CanvasLayer
             Loc.T("Pass deg for ballen!"),
             Loc.T("Kjøkkenet: hold deg på linjalen over spagettien!"),
             Loc.T("Smør er glatt, sirup og rivjern bremser"),
+            Loc.T("Badet: hold deg på tannbørsten over badevannet. Såpe er glatt!"),
+            Loc.T("Badet: pass deg for sluket og dusjen!"),
+            Loc.T("Sandkassa: hopp over vannet, kjør gjennom tunnelen og pass deg for gravemaskinen!"),
             Loc.T("Egget på kjøkkenet knuses: pass deg for plommen!"));
         Section(left, "Poeng", new Color(0.6f, 1f, 0.45f),
             Loc.T("Du får poeng for plassen din, for hopp, gaver og for å dulte andre."),

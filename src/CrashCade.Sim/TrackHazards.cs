@@ -33,14 +33,14 @@ public static class TrackHazards
         s.OnPad = onPad;
     }
 
-    /// <summary>Butter makes the car slide; syrup holds it back to a crawl, a grater a little less.</summary>
+    /// <summary>Butter and soap make the car slide; syrup holds it back to a crawl, a grater a little less.</summary>
     public static void Surfaces(ref CarState s, CarParams p, Track track, float dt)
     {
         SurfaceKind? kind = s.Height < 0.3f ? track.Features.SurfaceAt(track, s.TrackDistance, s.Lateral) : null;
-        bool butter = kind == SurfaceKind.Butter;
+        bool butter = kind is SurfaceKind.Butter or SurfaceKind.Soap;
         if (butter)
         {
-            s.SkidTime = MathF.Max(s.SkidTime, 0.35f);
+            s.SkidTime = MathF.Max(s.SkidTime, kind == SurfaceKind.Soap ? 0.45f : 0.35f);
             if (!s.OnButter) s.Events |= CarEvents.Butter;
         }
 
@@ -57,6 +57,97 @@ public static class TrackHazards
         float max = p.MaxSpeed * share;
         float speed = s.Velocity.Length();
         if (speed > max) s.Velocity *= MathF.Max(max / speed, 1f - drag * dt);
+    }
+
+    /// <summary>
+    /// Bathroom drains: inside the swirl the car is sucked towards the middle and carried round (clockwise),
+    /// harder the closer it gets. Driving over the middle spins it, unless a bubble takes it.
+    /// </summary>
+    public static void Drains(ref CarState s, CarParams p, Track track, float dt)
+    {
+        bool onCore = false;
+        if (s.Height < 0.3f && !s.Falling && s.Ground < 0.5f)
+        {
+            foreach (Drain drain in track.Features.Drains)
+            {
+                Vector2 d = s.Position - TrackFeatures.DrainPosition(track, drain);
+                float dist = d.Length();
+                if (dist >= drain.Radius || dist < 1e-3f) continue;
+
+                Vector2 inward = -d / dist;
+                var round = new Vector2(-inward.Y, inward.X);
+                // Strongest half way in, nothing at the very middle: a car that ends up there can always drive out.
+                float x = dist / drain.Radius;
+                float strength = 4f * x * (1f - x);
+                s.Velocity += (inward * p.DrainPull + round * p.DrainSwirl) * strength * dt;
+                s.SkidTime = MathF.Max(s.SkidTime, 0.2f * strength + 0.05f);
+                if (dist < Drain.CoreRadius) onCore = true;
+            }
+        }
+
+        if (onCore && !s.OnDrain)
+        {
+            s.Events |= CarEvents.DrainSwirled;
+            if (!s.PopBubble() && s.ProtectedTime <= 0f && s.SpinTime <= 0f)
+            {
+                Spin(ref s, p, 1f);
+                s.SpinTime = p.SpinDuration * 0.7f;
+                s.Velocity *= 0.7f;
+            }
+        }
+
+        s.OnDrain = onCore;
+    }
+
+    /// <summary>Under the running shower the road is wet: the car slides a little and is held back.</summary>
+    public static void Shower(ref CarState s, CarParams p, Track track, float dt)
+    {
+        if (s.Height >= 0.3f || s.Falling || !track.Features.UnderShower(track, s.TrackDistance)) return;
+        s.Events |= CarEvents.Showered;
+        s.SkidTime = MathF.Max(s.SkidTime, 0.25f);
+        float max = p.MaxSpeed * p.ShowerMaxSpeed;
+        float speed = s.Velocity.Length();
+        if (speed > max) s.Velocity *= MathF.Max(max / speed, 1f - p.ShowerDrag * dt);
+    }
+
+    /// <summary>Smashed through a sand castle: slows and skids, unless a bubble takes it. No spin: it's only sand.</summary>
+    public static void HitSandCastle(ref CarState s, CarParams p)
+    {
+        s.Events |= CarEvents.CastleSmashed;
+        if (s.PopBubble()) return;
+        s.Velocity *= p.CastleKeep;
+        s.SkidTime = MathF.Max(s.SkidTime, 0.5f);
+        s.SpinRate += (s.SideSlip >= 0f ? 1f : -1f) * 1.5f;
+    }
+
+    /// <summary>Through the water channel on the wheels: a splash and lost speed (a car in the air sails over).</summary>
+    public static void Channels(ref CarState s, CarParams p, Track track)
+    {
+        bool inChannel = s.Height < 0.3f && !s.Falling && track.Features.ChannelAt(track, s.TrackDistance) != null;
+        if (inChannel && !s.InChannel)
+        {
+            s.Events |= CarEvents.ChannelSplash;
+            s.Velocity *= p.ChannelKeep;
+            s.SkidTime = MathF.Max(s.SkidTime, 0.4f);
+        }
+
+        s.InChannel = inChannel;
+    }
+
+    /// <summary>The digger's heap: over half the road at its spot, deep sand that holds a car back like syrup.</summary>
+    public static void DeepSand(ref CarState s, CarParams p, Track track, DiggerState digger, float dt)
+    {
+        if (!digger.HeapOnRoad || s.Height >= 0.3f || s.Falling) return;
+        foreach (DiggerSpot spot in track.Features.Diggers)
+        {
+            if (TrackFeatures.DistanceInto(track, spot.Distance, s.TrackDistance) > spot.Length) continue;
+            if (s.Lateral * digger.Side < -0.5f) continue;
+            s.Events |= CarEvents.DeepSand;
+            float max = p.MaxSpeed * p.DeepSandMaxSpeed;
+            float speed = s.Velocity.Length();
+            if (speed > max) s.Velocity *= MathF.Max(max / speed, 1f - p.DeepSandDrag * dt);
+            return;
+        }
     }
 
     /// <summary>On a bridge but off its deck (and not flying): the car drops into the food.</summary>

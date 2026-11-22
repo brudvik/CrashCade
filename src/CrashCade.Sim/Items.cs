@@ -29,6 +29,18 @@ public enum ItemKind : byte
 
     /// <summary>"Falsk gave": a gift box that isn't, dropped behind the car; whoever drives into it spins.</summary>
     FakeBox = 8,
+
+    /// <summary>"Magnet": for a few seconds the car is pulled towards the car ahead, a little faster than it could drive.</summary>
+    Magnet = 9,
+
+    /// <summary>"Blekksprut": ink over the leader's screen (the second car's, if you lead).</summary>
+    Ink = 10,
+
+    /// <summary>"Krympestråle": the leader (or the second car, if you lead) shrinks for a while: slower, and easy to shove.</summary>
+    Shrink = 11,
+
+    /// <summary>"Sandbøtte" (the sandbox only, in place of the fake gift): tips a sand castle out behind you.</summary>
+    SandBucket = 12,
 }
 
 /// <summary>What lies on the road after someone dropped it. Sent as a byte, so only append.</summary>
@@ -42,10 +54,14 @@ public enum DropKind : byte
 
     /// <summary>A fake gift box: spins whoever touches it, and is gone once anyone has.</summary>
     FakeBox = 3,
+
+    /// <summary>A sand castle from a sand bucket: crumbles on the first car to hit it, which slows and skids.</summary>
+    Castle = 4,
 }
 
 /// <summary>Marbles or butter lying on the road. <see cref="Id"/> is unique per race: the owner's car id and a counter.</summary>
-public readonly record struct MarblePatch(int Id, int OwnerId, Vector2 Position, float Radius, float ExpiresAt, float SafeForOwnerUntil, DropKind Kind = DropKind.Marbles);
+/// <param name="Level">Height of the road it lies on (above 0 on an overpass), so it only touches cars on that road.</param>
+public readonly record struct MarblePatch(int Id, int OwnerId, Vector2 Position, float Radius, float ExpiresAt, float SafeForOwnerUntil, DropKind Kind = DropKind.Marbles, float Level = 0f);
 
 /// <summary>
 /// A rubber ball rolling ahead along the road. It moves in track coordinates (distance along the centreline and
@@ -81,12 +97,19 @@ public static class ItemRoll
         float bouncer = 0.1f + 0.5f * behind;
         float turbo = 0.05f + 1.55f * behind;
         float fake = 0.3f - 0.25f * behind;
-        float roll = random * (marbles + butter + spring + bubble + bouncer + turbo + fake);
+        // Weapons against the front only make sense from behind.
+        float magnet = 0.25f * behind;
+        float ink = 0.05f + 0.15f * behind;
+        float shrink = 0.2f * behind;
+        float roll = random * (marbles + butter + spring + bubble + bouncer + turbo + fake + magnet + ink + shrink);
         if ((roll -= marbles) < 0f) return ItemKind.Marbles;
         if ((roll -= butter) < 0f) return ItemKind.Butter;
         if ((roll -= fake) < 0f) return ItemKind.FakeBox;
         if ((roll -= spring) < 0f) return ItemKind.Spring;
         if ((roll -= bubble) < 0f) return ItemKind.Bubble;
+        if ((roll -= ink) < 0f) return ItemKind.Ink;
+        if ((roll -= magnet) < 0f) return ItemKind.Magnet;
+        if ((roll -= shrink) < 0f) return ItemKind.Shrink;
         return roll < bouncer ? ItemKind.Bouncer : ItemKind.Turbo;
     }
 }

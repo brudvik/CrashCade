@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 11;
+    public const ushort Version = 13;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;
@@ -190,50 +190,84 @@ public static class Codec
         .OrderBy(f => f.Name, StringComparer.Ordinal)
         .ToArray();
 
+    // Fixed-point scales for the car state. A car state is 21 bytes on the wire instead of 50 as plain floats.
+    private const float PositionScale = 32f;   // 3 cm steps, ±1024 m
+    private const float VelocityScale = 256f;  // ±128 m/s
+    private const float YawRateScale = 1000f;  // ±32 rad/s
+    private const float TimerScale = 40f;      // 25 ms steps, up to 6.4 s
+    private const float HeightScale = 200f;    // 5 mm steps
+    private const float HeadingScale = 65536f / MathF.Tau;
+
     /// <summary>Position, motion and drift/boost state: everything another player needs to draw the car.</summary>
     public static void WriteCarState(this ByteWriter w, in CarState s, float steer)
     {
-        w.WriteVector2(s.Position);
-        w.WriteVector2(s.Velocity);
-        w.WriteFloat(s.Heading);
-        w.WriteFloat(s.YawRate);
+        w.WriteFixed(s.Position.X, PositionScale);
+        w.WriteFixed(s.Position.Y, PositionScale);
+        w.WriteFixed(s.Velocity.X, VelocityScale);
+        w.WriteFixed(s.Velocity.Y, VelocityScale);
+        float heading = s.Heading % MathF.Tau;
+        if (heading < 0f) heading += MathF.Tau;
+        w.WriteUShort((ushort)((int)MathF.Round(heading * HeadingScale) & 0xFFFF));
+        w.WriteFixed(s.YawRate, YawRateScale);
         w.WriteByte((byte)((s.Drifting ? 1 : 0) | (s.DriftDirection < 0 ? 2 : 0)
             | (s.SkidTime > 0f ? 4 : 0) | (s.SpinTime > 0f ? 8 : 0) | (s.ProtectedTime > 0f ? 16 : 0)
             | (s.BubbleTime > 0f ? 32 : 0)));
-        w.WriteFloat(s.DriftTime);
-        w.WriteFloat(s.BoostTime);
-        w.WriteFloat(steer);
-        w.WriteFloat(s.DizzyTime);
+        w.WriteByte((byte)((s.HornTime > 0f ? 1 : 0) | (s.MagnetTime > 0f ? 2 : 0)
+            | (s.InkTime > 0f ? 4 : 0) | (s.ShrinkTime > 0f ? 8 : 0)));
+        w.WriteTimer(s.DriftTime);
+        w.WriteTimer(s.BoostTime);
+        w.WriteByte((byte)(sbyte)Math.Clamp((int)MathF.Round(steer * 127f), -127, 127));
+        w.WriteTimer(s.DizzyTime);
         w.WriteByte((byte)s.LastHit);
-        w.WriteFloat(s.Height);
+        w.WriteFixed(s.Height, HeightScale);
     }
 
     public static CarState ReadCarState(this ByteReader r, out float steer)
     {
         var s = new CarState
         {
-            Position = r.ReadVector2(),
-            Velocity = r.ReadVector2(),
-            Heading = r.ReadFloat(),
-            YawRate = r.ReadFloat(),
+            Position = new Vector2(r.ReadFixed(PositionScale), r.ReadFixed(PositionScale)),
+            Velocity = new Vector2(r.ReadFixed(VelocityScale), r.ReadFixed(VelocityScale)),
+            Heading = r.ReadUShort() / HeadingScale,
+            YawRate = r.ReadFixed(YawRateScale),
         };
         byte flags = r.ReadByte();
+        byte flags2 = r.ReadByte();
         s.Drifting = (flags & 1) != 0;
         s.DriftDirection = s.Drifting ? ((flags & 2) != 0 ? -1 : 1) : 0;
-        s.DriftTime = r.ReadFloat();
-        s.BoostTime = r.ReadFloat();
-        steer = r.ReadFloat();
-        s.DizzyTime = r.ReadFloat();
+        s.DriftTime = r.ReadTimer();
+        s.BoostTime = r.ReadTimer();
+        steer = (sbyte)r.ReadByte() / 127f;
+        s.DizzyTime = r.ReadTimer();
         s.LastHit = (HitKind)r.ReadByte();
-        s.Height = Math.Clamp(r.ReadFloat(), -5f, 20f);
+        s.Height = Math.Clamp(r.ReadFixed(HeightScale), -5f, 20f);
 
         // Timers for other players' cars are only needed for show, so a flag is enough.
         s.SkidTime = (flags & 4) != 0 ? 0.1f : 0f;
         s.SpinTime = (flags & 8) != 0 ? 0.1f : 0f;
         s.ProtectedTime = (flags & 16) != 0 ? 0.1f : 0f;
         s.BubbleTime = (flags & 32) != 0 ? 0.1f : 0f;
+        s.HornTime = (flags2 & 1) != 0 ? 0.1f : 0f;
+        s.MagnetTime = (flags2 & 2) != 0 ? 0.1f : 0f;
+        s.InkTime = (flags2 & 4) != 0 ? 0.1f : 0f;
+        s.ShrinkTime = (flags2 & 8) != 0 ? 0.1f : 0f;
         return s;
     }
+
+    /// <summary>A float as a signed 16-bit fixed-point number, clamped to what fits.</summary>
+    private static void WriteFixed(this ByteWriter w, float value, float scale)
+    {
+        float scaled = float.IsFinite(value) ? MathF.Round(value * scale) : 0f;
+        w.WriteUShort((ushort)(short)Math.Clamp(scaled, short.MinValue, short.MaxValue));
+    }
+
+    private static float ReadFixed(this ByteReader r, float scale) => (short)r.ReadUShort() / scale;
+
+    /// <summary>A non-negative timer in one byte, 25 ms steps, clamped to 6.4 s.</summary>
+    private static void WriteTimer(this ByteWriter w, float seconds) =>
+        w.WriteByte((byte)Math.Clamp((int)MathF.Ceiling(float.IsFinite(seconds) ? seconds * TimerScale : 0f), 0, 255));
+
+    private static float ReadTimer(this ByteReader r) => r.ReadByte() / TimerScale;
 
     public static void WriteHitEffect(this ByteWriter w, in HitEffect e)
     {
@@ -245,6 +279,7 @@ public static class Codec
         w.WriteFloat(e.SpinTime);
         w.WriteFloat(e.SpinRate);
         w.WriteFloat(e.DizzyTime);
+        w.WriteFloat(e.StatusTime);
     }
 
     public static HitEffect ReadHitEffect(this ByteReader r)
@@ -258,8 +293,9 @@ public static class Codec
         float spinTime = Math.Clamp(r.ReadFloat(), 0f, 3f);
         float spinRate = Math.Clamp(r.ReadFloat(), -30f, 30f);
         float dizzy = Math.Clamp(r.ReadFloat(), 0f, 3f);
+        float status = Math.Clamp(r.ReadFloat(), 0f, 15f);
         if (dv.Length() > 60f || float.IsNaN(dv.X) || float.IsNaN(dv.Y)) dv = Vector2.Zero;
-        return new HitEffect(attacker, victim, kind, dv, skid, spinTime, spinRate, dizzy);
+        return new HitEffect(attacker, victim, kind, dv, skid, spinTime, spinRate, dizzy, float.IsFinite(status) ? status : 0f);
     }
 
     public static void WriteMarblePatch(this ByteWriter w, in MarblePatch patch, float lifetime)
@@ -270,9 +306,10 @@ public static class Codec
         w.WriteVector2(patch.Position);
         w.WriteFloat(patch.Radius);
         w.WriteFloat(lifetime);
+        w.WriteFloat(patch.Level);
     }
 
-    public static (DropKind Kind, int Id, int Owner, System.Numerics.Vector2 Position, float Radius, float Lifetime) ReadMarblePatch(this ByteReader r)
+    public static (DropKind Kind, int Id, int Owner, System.Numerics.Vector2 Position, float Radius, float Lifetime, float Level) ReadMarblePatch(this ByteReader r)
     {
         var kind = (DropKind)r.ReadByte();
         if (!Enum.IsDefined(kind)) throw new InvalidDataException("Unknown drop kind.");
@@ -281,8 +318,10 @@ public static class Codec
         System.Numerics.Vector2 position = r.ReadVector2();
         float radius = Math.Clamp(r.ReadFloat(), 0.2f, 6f);
         float lifetime = Math.Clamp(r.ReadFloat(), 0f, 30f);
+        float level = r.ReadFloat();
+        level = float.IsFinite(level) ? Math.Clamp(level, 0f, 20f) : 0f;
         if (float.IsNaN(position.X) || float.IsNaN(position.Y)) throw new InvalidDataException("Bad drop position.");
-        return (kind, id, owner, position, radius, lifetime);
+        return (kind, id, owner, position, radius, lifetime, level);
     }
 
     public static void WriteBall(this ByteWriter w, in RollingBall ball, float lifetime)
@@ -357,7 +396,7 @@ public static class Codec
     }
 
     public static TrackCode ReadTrackCode(this ByteReader r) =>
-        new((TrackTheme)Math.Min(r.ReadByte(), (byte)TrackTheme.Kitchen), r.ReadByte(), r.ReadUInt() & TrackCode.SeedMask);
+        new((TrackTheme)Math.Min(r.ReadByte(), (byte)TrackTheme.Sandbox), r.ReadByte(), r.ReadUInt() & TrackCode.SeedMask);
 
     /// <summary>
     /// The whole track: code, width, control points and every feature. The host sends this rather than just the
@@ -400,6 +439,20 @@ public static class Codec
         foreach (TrackRange b in f.BallRanges) WriteFloats(w, b.Start, b.End);
         w.WriteBool(f.Crossing.HasValue);
         if (f.Crossing is { } c) WriteFloats(w, c.Distance, c.HalfDepth);
+        w.WriteByte((byte)f.Drains.Count);
+        foreach (Drain d in f.Drains) WriteFloats(w, d.Distance, d.Lateral, d.Radius);
+        w.WriteByte((byte)f.Showers.Count);
+        foreach (Shower s in f.Showers) WriteFloats(w, s.Start, s.End);
+        w.WriteByte((byte)f.Overpasses.Count);
+        foreach (Overpass o in f.Overpasses) WriteFloats(w, o.Center, o.LowerCenter, o.HalfLength, o.Ramp, o.Height);
+        w.WriteByte((byte)f.Tunnels.Count);
+        foreach (Tunnel tn in f.Tunnels) WriteFloats(w, tn.Start, tn.End);
+        w.WriteByte((byte)f.Castles.Count);
+        foreach (SandCastle sc in f.Castles) WriteFloats(w, sc.Distance, sc.Lateral);
+        w.WriteByte((byte)f.Channels.Count);
+        foreach (WaterChannel ch in f.Channels) WriteFloats(w, ch.Distance, ch.Width);
+        w.WriteByte((byte)f.Diggers.Count);
+        foreach (DiggerSpot dg in f.Diggers) WriteFloats(w, dg.Distance, dg.Length);
     }
 
     public static Track ReadTrack(this ByteReader r)
@@ -431,13 +484,31 @@ public static class Codec
         var surfaces = new List<SurfacePatch>();
         for (int i = r.ReadByte(); i > 0; i--)
         {
-            var kind = (SurfaceKind)Math.Min(r.ReadByte(), (byte)SurfaceKind.Grater);
+            var kind = (SurfaceKind)Math.Min(r.ReadByte(), (byte)SurfaceKind.Soap);
             surfaces.Add(new SurfacePatch(kind, r.ReadFloat(), r.ReadFloat(), r.ReadFloat(), r.ReadFloat()));
         }
 
         var balls = new List<TrackRange>();
         for (int i = r.ReadByte(); i > 0; i--) balls.Add(new TrackRange(r.ReadFloat(), r.ReadFloat()));
         RailCrossing? crossing = r.ReadBool() ? new RailCrossing(r.ReadFloat(), r.ReadFloat()) : null;
+        var drains = new List<Drain>();
+        for (int i = r.ReadByte(); i > 0; i--) drains.Add(new Drain(r.ReadFloat(), Math.Clamp(r.ReadFloat(), -20f, 20f), Math.Clamp(r.ReadFloat(), 0.5f, 10f)));
+        var showers = new List<Shower>();
+        for (int i = r.ReadByte(); i > 0; i--) showers.Add(new Shower(r.ReadFloat(), r.ReadFloat()));
+        var overpasses = new List<Overpass>();
+        for (int i = r.ReadByte(); i > 0; i--)
+        {
+            overpasses.Add(new Overpass(r.ReadFloat(), r.ReadFloat(), Math.Clamp(r.ReadFloat(), 1f, 100f), Math.Clamp(r.ReadFloat(), 1f, 60f), Math.Clamp(r.ReadFloat(), 0f, 10f)));
+        }
+
+        var tunnels = new List<Tunnel>();
+        for (int i = r.ReadByte(); i > 0; i--) tunnels.Add(new Tunnel(r.ReadFloat(), r.ReadFloat()));
+        var castles = new List<SandCastle>();
+        for (int i = r.ReadByte(); i > 0; i--) castles.Add(new SandCastle(r.ReadFloat(), Math.Clamp(r.ReadFloat(), -20f, 20f)));
+        var channels = new List<WaterChannel>();
+        for (int i = r.ReadByte(); i > 0; i--) channels.Add(new WaterChannel(r.ReadFloat(), Math.Clamp(r.ReadFloat(), 0.5f, 10f)));
+        var diggers = new List<DiggerSpot>();
+        for (int i = r.ReadByte(); i > 0; i--) diggers.Add(new DiggerSpot(r.ReadFloat(), Math.Clamp(r.ReadFloat(), 2f, 40f)));
 
         Track track = Track.FromControlPoints(points, width);
         track.Code = code;
@@ -451,6 +522,13 @@ public static class Codec
             Surfaces = surfaces,
             BallRanges = balls,
             Crossing = crossing,
+            Drains = drains,
+            Showers = showers,
+            Overpasses = overpasses,
+            Tunnels = tunnels,
+            Castles = castles,
+            Channels = channels,
+            Diggers = diggers,
         };
         return track;
     }

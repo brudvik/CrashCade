@@ -14,7 +14,7 @@ public class TrackGeneratorTests
     {
         var code = TrackCode.Generated(TrackTheme.Kitchen, 0x2ABCDEF);
         string text = code.ToString();
-        Assert.Matches("^K1-[0-9A-Z]{6}$", text);
+        Assert.Matches($"^K{TrackGenerator.Version}-[0-9A-Z]{{6}}$", text);
         Assert.True(TrackCode.TryParse(text, out TrackCode? back));
         Assert.Equal(code, back);
         Assert.True(TrackCode.TryParse(" " + text.ToLowerInvariant().Replace("-", "") + " ", out back));
@@ -24,6 +24,12 @@ public class TrackGeneratorTests
         Assert.True(TrackCode.TryParse("L1-0O1IL0", out TrackCode? confused));
         Assert.True(TrackCode.TryParse("L1-001110", out TrackCode? plain));
         Assert.Equal(plain, confused);
+
+        var bath = TrackCode.Generated(TrackTheme.Bathroom, 0x1234567);
+        Assert.Matches($"^B{TrackGenerator.Version}-[0-9A-Z]{{6}}$", bath.ToString());
+        Assert.True(TrackCode.TryParse(bath.ToString(), out TrackCode? bathBack));
+        Assert.Equal(bath, bathBack);
+        Assert.Equal(TrackTheme.Bathroom, TrackSelection.Parse("random-bathroom")!.Value.Theme);
 
         Assert.False(TrackCode.TryParse("X1-000000", out _));
         Assert.False(TrackCode.TryParse("L1-00000", out _));
@@ -56,6 +62,7 @@ public class TrackGeneratorTests
     [Theory]
     [InlineData(TrackTheme.Playroom)]
     [InlineData(TrackTheme.Kitchen)]
+    [InlineData(TrackTheme.Bathroom)]
     public void The_same_seed_gives_the_same_track_and_other_seeds_other_tracks(TrackTheme theme)
     {
         Track a = TrackGenerator.Generate(theme, 777);
@@ -84,6 +91,7 @@ public class TrackGeneratorTests
     [Theory]
     [InlineData(TrackTheme.Playroom)]
     [InlineData(TrackTheme.Kitchen)]
+    [InlineData(TrackTheme.Bathroom)]
     public void Every_generated_track_is_valid_and_has_what_its_theme_needs(TrackTheme theme)
     {
         foreach (uint seed in Seeds(300))
@@ -92,7 +100,8 @@ public class TrackGeneratorTests
             string id = TrackCode.Generated(theme, seed).ToString();
             Assert.True(track.Code == TrackCode.Generated(theme, seed), $"{id}: no attempt worked, fell back to a classic.");
             Assert.Empty(TrackValidator.Problems(track).Select(p => $"{id}: {p}"));
-            Assert.InRange(track.Length, TrackGenerator.MinLength - 20f, TrackGenerator.MaxLength + 20f);
+            bool crosses = track.Features.Overpasses.Count > 0;
+            Assert.InRange(track.Length, (crosses ? TrackGenerator.CrossingMinLength : TrackGenerator.MinLength) - 20f, (crosses ? TrackGenerator.CrossingMaxLength : TrackGenerator.MaxLength) + 20f);
 
             TrackFeatures f = track.Features;
             Assert.True(f.ItemBoxRows.Count == 2, $"{id}: {f.ItemBoxRows.Count} gift rows.");
@@ -103,6 +112,21 @@ public class TrackGeneratorTests
                 Assert.True(f.Bridges.Count == 1, $"{id}: no bridge.");
                 Assert.True(f.Surfaces.Count >= 2, $"{id}: {f.Surfaces.Count} butter/syrup patches.");
                 Assert.Null(f.Crossing);
+            }
+            else if (theme == TrackTheme.Bathroom)
+            {
+                Assert.True(f.Bridges.Count == 1, $"{id}: no bridge.");
+                Assert.True(f.Surfaces.Count >= 2, $"{id}: {f.Surfaces.Count} soap patches.");
+                Assert.All(f.Surfaces, s => Assert.Equal(SurfaceKind.Soap, s.Kind));
+                Assert.Null(f.Crossing);
+                Assert.True(f.Drains.Count == 1, $"{id}: {f.Drains.Count} drains.");
+                Assert.True(f.Showers.Count == 1, $"{id}: {f.Showers.Count} showers.");
+                foreach (Drain drain in f.Drains)
+                {
+                    (float min, float max) = f.SafeSpanAt(track, drain.Distance);
+                    float room = MathF.Max(drain.Lateral - drain.Radius - min, max - drain.Lateral - drain.Radius);
+                    Assert.True(room >= 3f, $"{id}: no room to drive round the drain.");
+                }
             }
             else
             {
@@ -119,7 +143,7 @@ public class TrackGeneratorTests
         int ramps = 0;
         int narrowings = 0;
         int total = 0;
-        foreach (TrackTheme theme in new[] { TrackTheme.Playroom, TrackTheme.Kitchen })
+        foreach (TrackTheme theme in new[] { TrackTheme.Playroom, TrackTheme.Kitchen, TrackTheme.Bathroom })
         {
             foreach (uint seed in Seeds(100, 17))
             {
@@ -153,6 +177,9 @@ public class TrackGeneratorTests
     [InlineData(TrackTheme.Kitchen, BotDifficulty.Easy, 8)]
     [InlineData(TrackTheme.Playroom, BotDifficulty.Hard, 8)]
     [InlineData(TrackTheme.Kitchen, BotDifficulty.Hard, 8)]
+    [InlineData(TrackTheme.Bathroom, BotDifficulty.Normal, 30)]
+    [InlineData(TrackTheme.Bathroom, BotDifficulty.Easy, 8)]
+    [InlineData(TrackTheme.Bathroom, BotDifficulty.Hard, 8)]
     public void Bots_get_round_generated_tracks(TrackTheme theme, BotDifficulty difficulty, int tracks)
     {
         var falls = new List<int>();
@@ -194,6 +221,7 @@ public class TrackGeneratorTests
     [InlineData("K0-000001")]
     [InlineData("L1-7KQ2MX")]
     [InlineData("K1-3GH8PA")]
+    [InlineData("B1-3GH8PA")]
     public void A_track_sent_over_the_network_arrives_exactly(string text)
     {
         Assert.True(TrackCode.TryParse(text, out TrackCode? code));

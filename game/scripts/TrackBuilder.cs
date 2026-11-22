@@ -40,18 +40,61 @@ public static class TrackBuilder
         new(1f, 0.85f, 0.45f),
     ];
 
+    /// <summary>Bathroom rails: glazed tiles, white and aqua.</summary>
+    private static readonly Color[] BathroomRailColors =
+    [
+        new(0.97f, 0.98f, 1f),
+        new(0.45f, 0.78f, 0.88f),
+        new(0.97f, 0.98f, 1f),
+        new(1f, 0.75f, 0.82f),
+    ];
+
+    /// <summary>Sandbox rails: painted wooden planks.</summary>
+    private static readonly Color[] SandboxRailColors =
+    [
+        new(0.85f, 0.62f, 0.38f),
+        new(0.95f, 0.45f, 0.35f),
+        new(0.85f, 0.62f, 0.38f),
+        new(0.45f, 0.7f, 0.9f),
+    ];
+
     private static Color[] _railColors = RailColors;
+
+    /// <summary>Segments in a tunnel: no rails there, the tube's round walls take their place.</summary>
+    private static bool[] _inTunnel = [];
+
+    /// <summary>Segments over a water channel: no road surface there, the water shows.</summary>
+    private static bool[] _overChannel = [];
 
     /// <summary>Segments (from point i to i+1) that lie on a bridge.</summary>
     private static bool[] _onBridge = [];
 
+    /// <summary>Road height at each centreline point (above 0 on an overpass).</summary>
+    private static float[] _ground = [];
+
+    /// <summary>Points of an overpass right above the road it crosses: open underneath, a deck instead of a solid bank.</summary>
+    private static bool[] _open = [];
+
+    /// <summary>How thick an overpass deck is (its edge and underside show where it is open below).</summary>
+    private const float DeckThickness = 0.6f;
+
     public static Node3D Build(Track track)
     {
-        _railColors = track.Theme == TrackTheme.Kitchen ? KitchenRailColors : RailColors;
+        _railColors = track.Theme switch
+        {
+            TrackTheme.Kitchen => KitchenRailColors,
+            TrackTheme.Bathroom => BathroomRailColors,
+            TrackTheme.Sandbox => SandboxRailColors,
+            _ => RailColors,
+        };
         _onBridge = BridgeSegments(track);
+        _inTunnel = Segments(track, d => track.Features.TunnelAt(track, d) != null);
+        _overChannel = Segments(track, d => track.Features.ChannelAt(track, d) != null);
+        (_ground, _open) = Heights(track);
         var root = new Node3D { Name = "Track" };
         root.AddChild(Surface(track));
         root.AddChild(Rails(track));
+        if (track.Features.Overpasses.Count > 0) root.AddChild(DeckUnderside(track));
         root.AddChild(StartLine(track));
         return root;
     }
@@ -91,7 +134,7 @@ public static class TrackBuilder
             float inner = hw * side;
             float outer = (hw + RailThickness) * side;
             Wall(st, track, inner, side, towardsRoad: true);
-            Strip(st, track, Mathf.Min(inner, outer), Mathf.Max(inner, outer), RailHeight, RailHeight, RailColor);
+            Strip(st, track, Mathf.Min(inner, outer), Mathf.Max(inner, outer), RailHeight, RailHeight, RailColor, skip: i => _inTunnel[i]);
             Wall(st, track, outer, side, towardsRoad: false);
         }
 
@@ -106,6 +149,22 @@ public static class TrackBuilder
     private static Color CurbColor(int segment) => (segment / 2) % 2 == 0 ? CurbRed : CurbWhite;
 
     private static Color RailColor(int segment) => _railColors[(segment / 5) % _railColors.Length];
+
+    /// <summary>For each segment (point i to i+1): whether <paramref name="test"/> holds at its middle.</summary>
+    private static bool[] Segments(Track track, Func<float, bool> test)
+    {
+        ReadOnlySpan<SVector2> pts = track.Points;
+        var result = new bool[pts.Length];
+        float distance = 0f;
+        for (int i = 0; i < pts.Length; i++)
+        {
+            float length = SVector2.Distance(pts[i], pts[(i + 1) % pts.Length]);
+            result[i] = test(distance + length / 2f);
+            distance += length;
+        }
+
+        return result;
+    }
 
     private static bool[] BridgeSegments(Track track)
     {
@@ -128,15 +187,15 @@ public static class TrackBuilder
         int n = pts.Length;
         for (int i = 0; i < n; i++)
         {
-            if (skip?.Invoke(i) == true || _onBridge[i]) continue;
+            if (skip?.Invoke(i) == true || _onBridge[i] || (_overChannel[i] && hA < 0.5f)) continue;
             int j = (i + 1) % n;
             SVector2 ni = VertexNormal(pts, i);
             SVector2 nj = VertexNormal(pts, j);
 
-            Vector3 a0 = (pts[i] + ni * latA).ToGodot(hA);
-            Vector3 b0 = (pts[i] + ni * latB).ToGodot(hB);
-            Vector3 a1 = (pts[j] + nj * latA).ToGodot(hA);
-            Vector3 b1 = (pts[j] + nj * latB).ToGodot(hB);
+            Vector3 a0 = (pts[i] + ni * latA).ToGodot(hA + _ground[i]);
+            Vector3 b0 = (pts[i] + ni * latB).ToGodot(hB + _ground[i]);
+            Vector3 a1 = (pts[j] + nj * latA).ToGodot(hA + _ground[j]);
+            Vector3 b1 = (pts[j] + nj * latB).ToGodot(hB + _ground[j]);
             Quad(st, a0, b0, b1, a1, Vector3.Up, color(i));
         }
     }
@@ -147,18 +206,87 @@ public static class TrackBuilder
         int n = pts.Length;
         for (int i = 0; i < n; i++)
         {
-            if (_onBridge[i]) continue;
+            if (_onBridge[i] || _inTunnel[i]) continue;
             int j = (i + 1) % n;
             SVector2 ni = VertexNormal(pts, i);
             SVector2 nj = VertexNormal(pts, j);
             SVector2 faceDir = ni * (towardsRoad ? -side : side);
 
-            Vector3 bottom0 = (pts[i] + ni * lateral).ToGodot(0f);
-            Vector3 bottom1 = (pts[j] + nj * lateral).ToGodot(0f);
-            Vector3 top0 = bottom0 with { Y = RailHeight };
-            Vector3 top1 = bottom1 with { Y = RailHeight };
+            // On an overpass the walls reach down to the floor (a solid bank), except right above the road it crosses.
+            Vector3 bottom0 = (pts[i] + ni * lateral).ToGodot(_open[i] ? _ground[i] - DeckThickness : 0f);
+            Vector3 bottom1 = (pts[j] + nj * lateral).ToGodot(_open[j] ? _ground[j] - DeckThickness : 0f);
+            Vector3 top0 = bottom0 with { Y = _ground[i] + RailHeight };
+            Vector3 top1 = bottom1 with { Y = _ground[j] + RailHeight };
             Quad(st, bottom0, top0, top1, bottom1, faceDir.ToGodot(), RailColor(i));
         }
+    }
+
+    /// <summary>Road height at every centreline point, and which points are open underneath (right above the other road).</summary>
+    private static (float[] Ground, bool[] Open) Heights(Track track)
+    {
+        ReadOnlySpan<SVector2> pts = track.Points;
+        var ground = new float[pts.Length];
+        var open = new bool[pts.Length];
+        float distance = 0f;
+        float clear = track.HalfWidth + RailThickness + 1.5f;
+        for (int i = 0; i < pts.Length; i++)
+        {
+            ground[i] = track.Features.RoadHeightAt(track, distance);
+            if (ground[i] > 0.5f)
+            {
+                foreach (Overpass o in track.Features.Overpasses)
+                {
+                    TrackQuery below = track.Query(pts[i], track.SegmentAt(o.LowerCenter));
+                    if (MathF.Abs(below.Lateral) < clear && MathF.Abs(TrackFeatures.Delta(track, o.LowerCenter, below.Distance)) < 40f) open[i] = true;
+                }
+            }
+
+            distance += SVector2.Distance(pts[i], pts[(i + 1) % pts.Length]);
+        }
+
+        return (ground, open);
+    }
+
+    /// <summary>The underside of an overpass deck where it is open below, so it reads as a bridge over the other road.</summary>
+    private static MeshInstance3D DeckUnderside(Track track)
+    {
+        var st = new SurfaceTool();
+        st.Begin(Mesh.PrimitiveType.Triangles);
+        ReadOnlySpan<SVector2> pts = track.Points;
+        int n = pts.Length;
+        float edge = track.HalfWidth + RailThickness;
+        for (int i = 0; i < n; i++)
+        {
+            int j = (i + 1) % n;
+            if (!_open[i] && !_open[j]) continue;
+            SVector2 ni = VertexNormal(pts, i);
+            SVector2 nj = VertexNormal(pts, j);
+            float hi = _ground[i] - DeckThickness;
+            float hj = _ground[j] - DeckThickness;
+            Quad(st, (pts[i] - ni * edge).ToGodot(hi), (pts[i] + ni * edge).ToGodot(hi), (pts[j] + nj * edge).ToGodot(hj), (pts[j] - nj * edge).ToGodot(hj), Vector3.Down, new Color(0.35f, 0.33f, 0.4f));
+        }
+
+        // Where the bank meets the open part: a face across the deck end, down to the floor.
+        for (int i = 0; i < n; i++)
+        {
+            int j = (i + 1) % n;
+            if (_open[i] == _open[j]) continue;
+            int k = _open[i] ? j : i;
+            SVector2 nk = VertexNormal(pts, k);
+            SVector2 tk = new(nk.Y, -nk.X);
+            Vector3 l0 = (pts[k] - nk * edge).ToGodot(0f);
+            Vector3 r0 = (pts[k] + nk * edge).ToGodot(0f);
+            Vector3 l1 = l0 with { Y = _ground[k] - DeckThickness };
+            Vector3 r1 = r0 with { Y = _ground[k] - DeckThickness };
+            Quad(st, l0, r0, r1, l1, (_open[i] ? -tk : tk).ToGodot(), RailColor(k));
+        }
+
+        return new MeshInstance3D
+        {
+            Name = "OverpassDeck",
+            Mesh = st.Commit(),
+            MaterialOverride = Toon.Material(Colors.White, 1f, vertexColor: true),
+        };
     }
 
     private static MeshInstance3D StartLine(Track track)

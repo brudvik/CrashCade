@@ -25,7 +25,7 @@ public partial class Playroom
     private static MeshInstance3D KitchenFloor() => new()
     {
         Name = "Floor",
-        Mesh = new PlaneMesh { Size = new Vector2(1000, 1000) },
+        Mesh = new PlaneMesh { Size = new Vector2(2400, 2400) },
         MaterialOverride = new ShaderMaterial { Shader = new Shader { Code = TileShader } },
         Position = new Vector3(0, -0.03f, 20),
     };

@@ -5,7 +5,7 @@ using System.Text;
 using CrashCade.Sim;
 
 // Draws many generated tracks on one HTML page (one SVG each), to eyeball the generator quickly.
-// Usage: dotnet run --project tools/TrackGallery -- [--theme playroom|kitchen|both] [--count 48] [--start 1] [--out tracks.html] [CODE ...]
+// Usage: dotnet run --project tools/TrackGallery -- [--theme playroom|kitchen|bathroom|sandbox|all] [--count 48] [--start 1] [--out tracks.html] [CODE ...]
 var theme = "both";
 int count = 48;
 uint start = 1;
@@ -14,7 +14,7 @@ var codes = new List<TrackCode>();
 if (args.Contains("--stats"))
 {
     const uint statSeeds = 40;
-    foreach (TrackTheme t in new[] { TrackTheme.Playroom, TrackTheme.Kitchen })
+    foreach (TrackTheme t in new[] { TrackTheme.Playroom, TrackTheme.Kitchen, TrackTheme.Bathroom, TrackTheme.Sandbox })
     {
         var reasons = new Dictionary<string, int>();
         int tries = 0;
@@ -28,7 +28,16 @@ if (args.Contains("--stats"))
             }
         }
 
-        Console.WriteLine($"{t}: {tries / (float)statSeeds:F1} attempts per track, {clockStats.ElapsedMilliseconds / (float)statSeeds:F0} ms per track");
+        int crossing = 0, curls = 0;
+        for (uint s = 1; s <= statSeeds; s++)
+        {
+            Track built = TrackGenerator.Generate(t, s * 7919u);
+            if (built.Features.Overpasses.Count == 0) continue;
+            crossing++;
+            if (Turns(built) > 1.5f) curls++;
+        }
+
+        Console.WriteLine($"{t}: {tries / (float)statSeeds:F1} attempts per track, {clockStats.ElapsedMilliseconds / (float)statSeeds:F0} ms per track, {crossing} of {statSeeds} cross ({curls} loops in loops)");
         foreach ((string why, int c) in reasons.OrderByDescending(r => r.Value).Take(12)) Console.WriteLine($"  {c,6}  {why}");
     }
 
@@ -63,7 +72,9 @@ if (codes.Count == 0)
     {
         "playroom" => [TrackTheme.Playroom],
         "kitchen" => [TrackTheme.Kitchen],
-        _ => [TrackTheme.Playroom, TrackTheme.Kitchen],
+        "bathroom" => [TrackTheme.Bathroom],
+        "sandbox" => [TrackTheme.Sandbox],
+        _ => [TrackTheme.Playroom, TrackTheme.Kitchen, TrackTheme.Bathroom, TrackTheme.Sandbox],
     };
     for (uint s = start; s < start + count; s++)
     {
@@ -93,7 +104,7 @@ foreach (TrackCode code in codes)
     if (track.Code != code) fallbacks++;
     List<string> problems = TrackValidator.Problems(track, requireStartStraight: !code.IsClassic);
     html.Append("<div class=c>").Append(Svg(track)).Append("<br><b>").Append(code).Append("</b> ")
-        .Append(F(track.Length)).Append(" m, ").Append(sw.ElapsedMilliseconds).Append(" ms, try ").Append(attempt + 1);
+        .Append(F(track.Length)).Append(" m, ").Append(Turns(track) > 1.5f ? "loop in loop, " : "").Append(sw.ElapsedMilliseconds).Append(" ms, try ").Append(attempt + 1);
     if (track.Code != code) html.Append(" <span style=color:#f66>FALLBACK</span>");
     foreach (string p in problems) html.Append("<br><span style=color:#f96>").Append(p).Append("</span>");
     html.Append("</div>");
@@ -103,6 +114,21 @@ html.Append("</div>");
 File.WriteAllText(output, html.ToString());
 Console.WriteLine($"{codes.Count} tracks in {clock.ElapsedMilliseconds} ms ({fallbacks} fallbacks, {(generated > 0 ? totalAttempts / (float)generated : 0):F1} attempts per track) → {Path.GetFullPath(output)}");
 return 0;
+
+// Whole turns the track makes in a lap: 1 for a loop, 0 for a figure-8, 2 for a loop with a loop inside.
+static float Turns(Track track)
+{
+    float sum = 0f;
+    ReadOnlySpan<Vector2> pts = track.Points;
+    for (int i = 0; i < pts.Length; i++)
+    {
+        Vector2 d0 = pts[(i + 1) % pts.Length] - pts[i];
+        Vector2 d1 = pts[(i + 2) % pts.Length] - pts[(i + 1) % pts.Length];
+        sum += MathF.Atan2(d0.X * d1.Y - d0.Y * d1.X, Vector2.Dot(d0, d1));
+    }
+
+    return MathF.Abs(sum) / MathF.Tau;
+}
 
 static string F(float v) => v.ToString("0.#", CultureInfo.InvariantCulture);
 
@@ -117,6 +143,15 @@ static string Svg(Track track)
     sb.Append("<polygon fill=none stroke='#556' stroke-linejoin=round stroke-width='").Append(F(track.HalfWidth * 2f)).Append("' points='");
     foreach (Vector2 p in track.Points) sb.Append(F(p.X)).Append(',').Append(F(p.Y)).Append(' ');
     sb.Append("'/>");
+
+    // The upper pass of each overpass drawn again on top, with a dark edge, so it reads as going over.
+    foreach (Overpass o in track.Features.Overpasses)
+    {
+        Line(sb, track, o.Center - o.HalfLength, o.HalfLength * 2f, 0f, "#111", track.HalfWidth * 2f + 3f);
+        Line(sb, track, o.Center - o.HalfLength, o.HalfLength * 2f, 0f, "#778", track.HalfWidth * 2f);
+    }
+
+    foreach (Tunnel tu in track.Features.Tunnels) Box(sb, track, tu.Start, tu.End - tu.Start, -track.HalfWidth - 3f, track.HalfWidth + 3f, "#863");
 
     // Straights in green under the features.
     foreach (TrackStretch s in a.Straights) Line(sb, track, s.Start, s.Length, 0f, "#3a5", 3f);
@@ -136,9 +171,24 @@ static string Svg(Track track)
         Box(sb, track, b.Start, b.End - b.Start, b.MinLateral, b.MaxLateral, "#db8");
     }
 
-    foreach (SurfacePatch s in f.Surfaces) Box(sb, track, s.Distance, s.Length, s.MinLateral, s.MaxLateral, s.Kind == SurfaceKind.Butter ? "#ff8" : "#a52");
+    foreach (SurfacePatch s in f.Surfaces) Box(sb, track, s.Distance, s.Length, s.MinLateral, s.MaxLateral, s.Kind switch
+    {
+        SurfaceKind.Butter => "#ff8",
+        SurfaceKind.Soap => "#bef",
+        SurfaceKind.Grater => "#999",
+        _ => "#a52",
+    });
     foreach (ItemBoxRow row in f.ItemBoxRows) Box(sb, track, row.Distance - 1f, 2f, -track.HalfWidth, track.HalfWidth, "#3cf");
     foreach (TrackRange r in f.BallRanges) Line(sb, track, r.Start, r.End - r.Start, track.HalfWidth + 3f, "#f8c", 2f);
+    foreach (WaterChannel ch in f.Channels) Box(sb, track, ch.Distance - ch.Width / 2f, ch.Width, -track.HalfWidth, track.HalfWidth, "#39f");
+    foreach (DiggerSpot dg in f.Diggers) Box(sb, track, dg.Distance - dg.Length / 2f, dg.Length, -track.HalfWidth, track.HalfWidth, "#fa0");
+    foreach (SandCastle sc in f.Castles)
+    {
+        (Vector2 cp, Vector2 ct) = track.SampleAt(sc.Distance);
+        Vector2 cq = cp + new Vector2(-ct.Y, ct.X) * sc.Lateral;
+        sb.Append($"<circle cx={F(cq.X)} cy={F(cq.Y)} r=2.5 fill='#eda'/>");
+    }
+
     if (f.Crossing is { } c)
     {
         (Vector2 p, Vector2 t) = track.SampleAt(c.Distance);

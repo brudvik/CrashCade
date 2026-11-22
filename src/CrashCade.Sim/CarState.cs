@@ -4,10 +4,11 @@ namespace CrashCade.Sim;
 
 /// <summary>What one player asks their car to do this tick. This is all that needs to travel over the network.</summary>
 /// <param name="Boost">Fires one stored boost (on press, like <paramref name="UseItem"/>).</param>
-public readonly record struct CarInput(float Throttle, float Brake, float Steer, bool Drift, bool UseItem, bool Boost = false);
+/// <param name="Horn">Toots the horn (on press). Only for fun: other players hear it.</param>
+public readonly record struct CarInput(float Throttle, float Brake, float Steer, bool Drift, bool UseItem, bool Boost = false, bool Horn = false);
 
 [Flags]
-public enum CarEvents
+public enum CarEvents : long
 {
     None = 0,
     DriftStarted = 1 << 0,
@@ -70,6 +71,30 @@ public enum CarEvents
 
     /// <summary>Cracked the kitchen's rolling egg.</summary>
     EggCracked = 1 << 29,
+
+    /// <summary>Tooted the horn.</summary>
+    Honked = 1L << 30,
+
+    /// <summary>Someone's ink splashed over this car's windscreen.</summary>
+    Inked = 1L << 31,
+
+    /// <summary>Hit by a shrink ray.</summary>
+    Shrunk = 1L << 32,
+
+    /// <summary>Driving under the running shower (every tick it is).</summary>
+    Showered = 1L << 34,
+
+    /// <summary>Drove over the middle of a drain and was spun round by the swirl.</summary>
+    DrainSwirled = 1L << 35,
+
+    /// <summary>Smashed through a sand castle (on the track or from a sand bucket).</summary>
+    CastleSmashed = 1L << 36,
+
+    /// <summary>Splashed through the water channel instead of jumping it.</summary>
+    ChannelSplash = 1L << 37,
+
+    /// <summary>Ploughing through the digger's heap of sand (every tick it is).</summary>
+    DeepSand = 1L << 38,
 }
 
 /// <summary>What kind of knock a car took, from its own point of view.</summary>
@@ -94,6 +119,12 @@ public enum HitKind : byte
 
     /// <summary>Drove straight into a wall.</summary>
     WallSlam = 6,
+
+    /// <summary>Not a knock: someone's ink gift splashed the windscreen. Travels like a knock.</summary>
+    Ink = 7,
+
+    /// <summary>Not a knock: someone's shrink ray made the car small and light. Travels like a knock.</summary>
+    Shrink = 8,
 }
 
 /// <summary>One car knocked another. Recorded from the victim's side, for stats and awards.</summary>
@@ -111,14 +142,24 @@ public readonly record struct HitEffect(
     float SkidTime,
     float SpinTime,
     float SpinRate,
-    float DizzyTime)
+    float DizzyTime,
+    float StatusTime = 0f)
 {
     public HitRecord Record => new(AttackerId, VictimId, Kind);
+
+    /// <summary>An ink splash or a shrink ray on <paramref name="victimId"/> for <paramref name="time"/> seconds.</summary>
+    public static HitEffect Status(int attackerId, int victimId, HitKind kind, float time) =>
+        new(attackerId, victimId, kind, Vector2.Zero, 0f, 0f, 0f, 0f, time);
 
     /// <summary>Applies the knock to the victim's own car. Head-ons are detected by both cars themselves.</summary>
     public void ApplyTo(ref CarState s)
     {
         if (Kind == HitKind.HeadOn) return;
+        if (Kind is HitKind.Ink or HitKind.Shrink)
+        {
+            s.ApplyStatus(Kind, StatusTime);
+            return;
+        }
 
         s.Velocity += VelocityChange;
         s.SkidTime = MathF.Max(s.SkidTime, SkidTime);
@@ -198,6 +239,18 @@ public struct CarState
     public float VerticalSpeed;
     public readonly bool Airborne => Height > 0f || VerticalSpeed > 0f;
 
+    /// <summary>
+    /// Height of the road under the car (above 0 on an overpass). <see cref="Height"/> is measured from here.
+    /// Worked out from the track every tick by each game, so it is not sent.
+    /// </summary>
+    public float Ground;
+
+    /// <summary>How high the car is above the floor: road plus jump. Two things only touch on about the same level.</summary>
+    public readonly float Level => Ground + Height;
+
+    /// <summary>In a tunnel: how far up its round wall the car has slid (-1 left wall .. 1 right wall). For show.</summary>
+    public float WallRide;
+
     /// <summary>Time since the car went off a bridge into the food (0 = not falling). It sinks, then is put back.</summary>
     public float FallTime;
 
@@ -215,6 +268,40 @@ public struct CarState
         Events |= CarEvents.BubblePopped;
         return true;
     }
+
+    /// <summary>Time left with the horn sounding (0 = quiet). Sent as a flag, so other players hear it.</summary>
+    public float HornTime;
+
+    /// <summary>Time left with the magnet pulling the car towards the car ahead.</summary>
+    public float MagnetTime;
+
+    /// <summary>Time left with ink on the windscreen (the HUD covers the screen with blots).</summary>
+    public float InkTime;
+
+    /// <summary>Time left shrunk by a shrink ray: small, a bit slower, and light enough for anyone to shove.</summary>
+    public float ShrinkTime;
+
+    /// <summary>An ink splash or shrink ray landed on this car, unless a soap bubble takes it.</summary>
+    public void ApplyStatus(HitKind kind, float time)
+    {
+        if (time <= 0f || PopBubble()) return;
+        if (kind == HitKind.Ink)
+        {
+            InkTime = MathF.Max(InkTime, time);
+            Events |= CarEvents.Inked;
+        }
+        else if (kind == HitKind.Shrink)
+        {
+            ShrinkTime = MathF.Max(ShrinkTime, time);
+            Events |= CarEvents.Shrunk;
+        }
+    }
+
+    /// <summary>In the water channel last tick (it splashes once per pass).</summary>
+    public bool InChannel;
+
+    /// <summary>Over the middle of a drain last tick (it spins the car once per pass).</summary>
+    public bool OnDrain;
 
     /// <summary>On butter last tick (it only makes the car slide once per patch).</summary>
     public bool OnButter;
@@ -324,6 +411,8 @@ public struct CarState
         result.Heading = a.Heading + CarPhysics.WrapAngle(b.Heading - a.Heading) * t;
         result.YawRate = a.YawRate + (b.YawRate - a.YawRate) * t;
         result.Height = a.Height + (b.Height - a.Height) * t;
+        result.Ground = a.Ground + (b.Ground - a.Ground) * t;
+        result.WallRide = a.WallRide + (b.WallRide - a.WallRide) * t;
         return result;
     }
 }

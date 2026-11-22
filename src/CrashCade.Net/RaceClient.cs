@@ -101,9 +101,12 @@ public sealed class RaceClient : IRaceSession
     public CarState GetRenderState(RaceCar car, float alpha)
     {
         if (car == _local) return CarState.Lerp(car.PreviousState, car.State, alpha);
-        return _buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer) && buffer.TrySample(_renderTick + alpha, out CarState s, out _)
-            ? s
-            : car.State;
+        if (!_buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer) || !buffer.TrySample(_renderTick + alpha, out CarState s, out _)) return car.State;
+
+        // The road height isn't sent: this game worked it out for the car this tick.
+        s.Ground = car.State.Ground;
+        s.WallRide = car.State.WallRide;
+        return s;
     }
 
     public void Tick(CarInput localInput, bool resetCar)
@@ -128,8 +131,8 @@ public sealed class RaceClient : IRaceSession
         }
 
         RacePhase phase = _view.Phase;
-        if (phase == RacePhase.Countdown) localInput = default;
-        else if (_local.Finished) localInput = AutoPilot.Drive(_local, _world, cruise: true);
+        if (phase == RacePhase.Countdown) localInput = new CarInput(0f, 0f, 0f, false, false, Horn: localInput.Horn);
+        else if (_local.Finished) localInput = AutoPilot.Drive(_local, _world, cruise: true) with { Horn = localInput.Horn };
 
         if (resetCar && phase == RacePhase.Racing && !_local.Finished) _world.ResetCar(_local);
 
@@ -310,9 +313,9 @@ public sealed class RaceClient : IRaceSession
     private void ReadDrop(ByteReader r)
     {
         int raceId = r.ReadInt();
-        (DropKind kind, int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime) = r.ReadMarblePatch();
+        (DropKind kind, int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime, float level) = r.ReadMarblePatch();
         if (raceId != _raceId || _world == null || owner == _local?.Id) return;
-        _world.AddPatch(id, owner, position, radius, lifetime, kind);
+        _world.AddPatch(id, owner, position, radius, lifetime, kind, level);
     }
 
     /// <summary>Someone else threw a rubber ball: roll it here too, so it can hit us.</summary>
@@ -344,39 +347,43 @@ public sealed class RaceClient : IRaceSession
         float raceTime = r.ReadFloat();
         float countdown = r.ReadFloat();
         float grace = r.ReadFloat();
-        bool seriesOver = r.ReadBool();
+        byte flags = r.ReadByte();
+        bool seriesOver = (flags & 1) != 0;
+        bool hasExtras = (flags & 2) != 0;
         int count = r.ReadByte();
         if (count != _world.Cars.Count) return;
 
         bool newest = !_haveServerTick || tick > _newestServerTick;
+        if (!newest) return;
+
         for (int i = 0; i < count; i++)
         {
             RaceCar car = _world.Cars[i];
             CarState state = r.ReadCarState(out float steer);
             int laps = r.ReadByte();
             int position = r.ReadByte();
-            float finish = r.ReadFloat();
-            int spinsCaused = r.ReadByte();
-            int timesSpun = r.ReadByte();
-            int headOns = r.ReadByte();
-            if (newest) r.ReadScore(car);
-            else r.SkipScore();
-
-            if (!newest) continue;
             if (car != _local)
             {
                 if (!_buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer)) _buffers[car.Id] = buffer = new SnapshotBuffer();
                 buffer.Add(tick, state, steer);
             }
 
-            car.FinishTime = finish >= 0f ? finish : null;
-            car.SpinsCaused = spinsCaused;
-            car.TimesSpun = timesSpun;
-            car.HeadOns = headOns;
             _view.SetCar(car.Id, position, laps);
         }
 
-        if (!newest) return;
+        if (hasExtras)
+        {
+            foreach (RaceCar car in _world.Cars)
+            {
+                float finish = r.ReadFloat();
+                car.SpinsCaused = r.ReadByte();
+                car.TimesSpun = r.ReadByte();
+                car.HeadOns = r.ReadByte();
+                r.ReadScore(car);
+                car.FinishTime = finish >= 0f ? finish : null;
+            }
+        }
+
         Series = Series with { Over = seriesOver };
         _view.SetRace(phase, phaseTime, raceTime, countdown, grace >= 0f ? grace : null, _clientTicks);
         _newestServerTick = tick;

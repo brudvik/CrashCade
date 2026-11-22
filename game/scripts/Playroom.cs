@@ -47,6 +47,7 @@ public partial class Playroom : Node3D
     private Material _lightRed = null!;
     private Material _lightGreen = null!;
     private Random _rng = new(7);
+    private TrackTheme _theme;
 
     /// <summary>The shape of the track being built: size, corners, open floor.</summary>
     private TrackAnalysis _analysis = null!;
@@ -60,20 +61,29 @@ public partial class Playroom : Node3D
         _lightRed = Toon.Glow(new Color(1f, 0.15f, 0.1f), 4f);
         _lightGreen = Toon.Glow(new Color(0.2f, 1f, 0.3f), 4f);
 
-        bool kitchen = track.Theme == TrackTheme.Kitchen;
+        _theme = track.Theme;
         _analysis = TrackAnalysis.Of(track);
 
         // Same toys in the same places every time a track is shown, different ones for different tracks.
         _rng = new Random(track.Code.IsClassic ? 7 : (int)track.Code.Seed);
         PodiumCenter = PodiumFor(track);
-        if (kitchen)
+        switch (_theme)
         {
-            AddChild(KitchenFloor());
-        }
-        else
-        {
-            AddChild(Floor());
-            AddChild(Rug());
+            case TrackTheme.Kitchen:
+                AddChild(KitchenFloor());
+                break;
+            case TrackTheme.Bathroom:
+                AddChild(BathroomFloor());
+                AddChild(BathMat());
+                break;
+            case TrackTheme.Sandbox:
+                AddChild(SandFloor());
+                AddChild(SandboxFrame());
+                break;
+            default:
+                AddChild(Floor());
+                AddChild(Rug());
+                break;
         }
 
         AddChild(TrackBuilder.Build(track));
@@ -84,8 +94,15 @@ public partial class Playroom : Node3D
         AddChild(Bunting(track));
         AddChild(Podium());
         AddSpectators(track);
-        if (kitchen) ScatterKitchen(track);
-        else ScatterToys(track);
+        switch (_theme)
+        {
+            case TrackTheme.Kitchen: ScatterKitchen(track); break;
+            case TrackTheme.Bathroom: ScatterBathroom(track); break;
+            case TrackTheme.Sandbox: ScatterSandbox(track); break;
+            default: ScatterToys(track); break;
+        }
+
+        BuildSurroundings();
     }
 
     public override void _Process(double delta) => Animate((float)delta);
@@ -126,7 +143,7 @@ public partial class Playroom : Node3D
     private static MeshInstance3D Floor() => new()
     {
         Name = "Floor",
-        Mesh = new PlaneMesh { Size = new Vector2(1000, 1000) },
+        Mesh = new PlaneMesh { Size = new Vector2(2400, 2400) },
         MaterialOverride = new ShaderMaterial { Shader = new Shader { Code = FloorShader } },
         Position = new Vector3(0, -0.03f, 20),
     };
@@ -340,6 +357,7 @@ public partial class Playroom : Node3D
         for (float d = from; d <= to; d += 2.6f)
         {
             if (NearRails(track, d) || track.Features.BridgeAt(track, d) != null) continue;
+            if (track.Features.RoadHeightAt(track, d) > 0.2f || track.Features.TunnelAt(track, d + 6f) != null || track.Features.TunnelAt(track, d - 6f) != null) continue;
             (SVector2 p, SVector2 t) = track.SampleAt(d);
             var n = new SVector2(-t.Y, t.X);
             AddSpectator(root, (p + n * (outside * side)).ToGodot());
@@ -348,6 +366,15 @@ public partial class Playroom : Node3D
 
     private void AddSpectator(Node3D parent, Vector3 position)
     {
+        if (_theme == TrackTheme.Bathroom)
+        {
+            Node3D duck = DuckSpectator();
+            duck.Position = position;
+            parent.AddChild(duck);
+            _spectators.Add(new Spectator(duck, _rng.NextSingle() * 10f));
+            return;
+        }
+
         var figure = new Node3D { Position = position };
         Color shirt = ToyColors[_rng.Next(ToyColors.Length)];
         figure.AddChild(Mesh(new CylinderMesh { TopRadius = 0.38f, BottomRadius = 0.5f, Height = 1.3f }, Toon.Material(shirt), new Vector3(0, 0.65f, 0)));

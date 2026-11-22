@@ -92,12 +92,31 @@ public sealed class CarParams
     [Tunable(2, 30, "Gjenstander", "Smørklatt varer (s)")] public float ButterLifetime = 12f;
     [Tunable(0.5f, 5, "Gjenstander", "Smørklatt radius (m)")] public float ButterRadius = 1.9f;
     [Tunable(5, 60, "Gjenstander", "Falsk gave varer (s)")] public float FakeBoxLifetime = 30f;
+    [Tunable(0, 60, "Bane", "Sluk: sug inn")] public float DrainPull = 18f;
+    [Tunable(0, 60, "Bane", "Sluk: virvel rundt")] public float DrainSwirl = 14f;
+    [Tunable(0, 6, "Bane", "Dusj: brems per sekund")] public float ShowerDrag = 1.4f;
+    [Tunable(0, 1, "Bane", "Dusj: toppfart (andel)")] public float ShowerMaxSpeed = 0.72f;
+    [Tunable(2, 60, "Bane", "Sandslott bygges opp igjen (s)")] public float CastleRebuild = 15f;
+    [Tunable(0.2f, 1, "Bane", "Sandslott: fart igjen")] public float CastleKeep = 0.7f;
+    [Tunable(0.1f, 1, "Bane", "Vannkanal: fart igjen")] public float ChannelKeep = 0.5f;
+    [Tunable(0, 1, "Bane", "Sandhaug: toppfart (andel)")] public float DeepSandMaxSpeed = 0.45f;
+    [Tunable(0, 8, "Bane", "Sandhaug: brems per sekund")] public float DeepSandDrag = 3f;
+    [Tunable(0, 120, "Bane", "Tunnel: rund vegg skyver")] public float TunnelWallPush = 45f;
+    [Tunable(5, 60, "Gjenstander", "Sandbøtte-slott varer (s)")] public float BucketCastleLifetime = 30f;
     [Tunable(2, 30, "Bane", "Eggeplomme varer (s)")] public float YolkLifetime = 14f;
     [Tunable(0.5f, 5, "Bane", "Eggeplomme radius (m)")] public float YolkRadius = 2.4f;
     [Tunable(0.3f, 3, "Gjenstander", "Smørklatt: skli (s)")] public float ButterSlideTime = 1.1f;
     [Tunable(10, 80, "Gjenstander", "Gummiball fart (m/s)")] public float BouncerSpeed = 44f;
     [Tunable(1, 8, "Gjenstander", "Gummiball varer (s)")] public float BouncerLifetime = 3.5f;
     [Tunable(0, 4, "Gjenstander", "Ny gave etter (s)")] public float ItemBoxRespawn = 2.5f;
+    [Tunable(0.5f, 8, "Gjenstander", "Magnet varer (s)")] public float MagnetTime = 3f;
+    [Tunable(10, 120, "Gjenstander", "Magnet rekkevidde (m)")] public float MagnetRange = 60f;
+    [Tunable(0, 60, "Gjenstander", "Magnet trekkraft")] public float MagnetPull = 14f;
+    [Tunable(0, 0.5f, "Gjenstander", "Magnet ekstra fart (andel)")] public float MagnetSpeedBonus = 0.18f;
+    [Tunable(0.5f, 10, "Gjenstander", "Blekk varer (s)")] public float InkTime = 4f;
+    [Tunable(0.5f, 12, "Gjenstander", "Krympet varer (s)")] public float ShrinkTime = 5f;
+    [Tunable(0.3f, 1, "Gjenstander", "Krympet toppfart (andel)")] public float ShrinkSpeed = 0.85f;
+    [Tunable(0.1f, 1, "Gjenstander", "Krympet vekt (andel)")] public float ShrinkMass = 0.4f;
 
     public CarParams Clone() => (CarParams)MemberwiseClone();
 

@@ -25,6 +25,12 @@ public sealed class ClientSettings
     public bool ShowFps { get; set; }
     public bool CameraShake { get; set; } = true;
 
+    /// <summary>Graphics quality: 0 low (no outlines or shadows, lower 3D resolution), 1 medium, 2 high.</summary>
+    public int Graphics { get; set; } = 2;
+
+    /// <summary>The race camera: a <see cref="CameraView"/> (0 from above, 1 from behind, 2 driver's view).</summary>
+    public int Camera { get; set; }
+
     /// <summary>"Slik spiller du" has been shown before a first race.</summary>
     public bool SeenHowTo { get; set; }
 
@@ -52,7 +58,8 @@ public sealed class ClientSettings
 
     /// <summary>
     /// The track choice offline and when hosting, as the menu lists it: 0 Lekerommet, 1 Kjøkkenet (the classics,
-    /// same numbers as <see cref="CrashCade.Sim.TrackId"/>), 2 random playroom, 3 random kitchen, 4 a track code.
+    /// same numbers as <see cref="CrashCade.Sim.TrackId"/>), 2 random playroom, 3 random kitchen, 4 a track code,
+    /// 5 random bathroom (appended, so saved settings keep their meaning; the menu lists it before the code).
     /// </summary>
     public int Track { get; set; }
 

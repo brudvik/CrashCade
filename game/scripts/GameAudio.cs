@@ -19,6 +19,8 @@ public partial class GameAudio : Node
     private AudioStreamWav _bonk = null!, _boing = null!, _crash = null!, _whoosh = null!, _skid = null!;
     private AudioStreamWav _click = null!, _ding = null!, _fanfare = null!, _cheer = null!, _beep = null!, _go = null!;
     private AudioStreamWav _bell = null!, _horn = null!, _rattle = null!, _pickup = null!, _splash = null!, _pop = null!;
+    private AudioStreamWav _zap = null!, _magnet = null!;
+    private AudioStreamWav[] _carHorns = [];
     private AudioStreamPlayer _music = null!;
     private bool _musicMuted;
     private float _musicVolume = -15f;
@@ -50,6 +52,9 @@ public partial class GameAudio : Node
         _splash = Synth.ToWav(Synth.Splash());
         _pickup = Synth.ToWav(Synth.Pickup());
         _pop = Synth.ToWav(Synth.Pop());
+        _zap = Synth.ToWav(Synth.Zap());
+        _magnet = Synth.ToWav(Synth.Magnet());
+        _carHorns = Enumerable.Range(0, Synth.CarHornCount).Select(i => Synth.ToWav(Synth.CarHorn(i))).ToArray();
 
         _music = new AudioStreamPlayer { Stream = LoadTheme() ?? Synth.ToWav(Synth.Music(), loop: true), Bus = MusicBus, VolumeDb = _musicVolume };
         AddChild(_music);
@@ -70,8 +75,10 @@ public partial class GameAudio : Node
             ["bonk"] = _bonk, ["boing"] = _boing, ["crash"] = _crash, ["whoosh"] = _whoosh, ["skid"] = _skid,
             ["click"] = _click, ["ding"] = _ding, ["fanfare"] = _fanfare, ["cheer"] = _cheer, ["beep"] = _beep, ["go"] = _go,
             ["bell"] = _bell, ["horn"] = _horn, ["rattle"] = _rattle, ["pickup"] = _pickup, ["splash"] = _splash, ["pop"] = _pop,
+            ["zap"] = _zap, ["magnet"] = _magnet,
             ["music"] = Synth.ToWav(Synth.Music(), loop: true),
         };
+        for (int i = 0; i < _carHorns.Length; i++) sounds[$"car-horn-{i}"] = _carHorns[i];
         foreach ((string name, AudioStreamWav wav) in sounds) wav.SaveToWav(Path.Combine(directory, name + ".wav"));
     }
 
@@ -196,6 +203,17 @@ public partial class GameAudio : Node
 
     public void Pickup() => Play2D(_pickup, 0f);
     public void BallHit(Vector3 position) => PlayAt(_boing, position, -3f, 0.55f);
+
+    /// <summary>A car's horn: which one depends on its hat. The local car's is heard at full volume.</summary>
+    public void CarHorn(Vector3 position, int variant, bool local)
+    {
+        AudioStreamWav horn = _carHorns[Math.Clamp(variant, 0, _carHorns.Length - 1)];
+        if (local) Play2D(horn, -4f);
+        else PlayAt(horn, position, -1f);
+    }
+
+    public void Zap(Vector3 position) => PlayAt(_zap, position, -2f);
+    public void Magnet(Vector3 position) => PlayAt(_magnet, position, -3f);
 
     public void Boost(Vector3 position) => PlayAt(_whoosh, position, -2f, 0.95f + _rng.NextSingle() * 0.1f);
 

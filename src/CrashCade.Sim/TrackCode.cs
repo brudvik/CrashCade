@@ -11,12 +11,18 @@ public enum TrackTheme : byte
 
     /// <summary>"Kjøkkenet": the kitchen floor, with a bridge over spaghetti, butter and syrup.</summary>
     Kitchen,
+
+    /// <summary>"Badet": the bathroom floor, with a bridge over the bath water, soap on the road and rubber ducks.</summary>
+    Bathroom,
+
+    /// <summary>"Sandkassa": the sandbox, a figure-8 with an overpass and a tunnel, sand castles, a digger and a water channel.</summary>
+    Sandbox,
 }
 
 /// <summary>
 /// Names one track: a hand-made classic (<see cref="Version"/> 0, <see cref="Seed"/> = the <see cref="TrackId"/>) or
 /// one made by <see cref="TrackGenerator"/> (<see cref="Version"/> = the generator version that made it from
-/// <see cref="Seed"/>). Written as e.g. <c>L1-7KQ2MX</c>: theme letter, version, six base-32 characters (30 bits).
+/// <see cref="Seed"/>). Written as e.g. <c>L1-7KQ2MX</c>: theme letter (L playroom, K kitchen, B bathroom, S sandbox), version, six base-32 characters (30 bits).
 /// Players can note a code down and drive the same track again.
 /// </summary>
 public readonly record struct TrackCode(TrackTheme Theme, byte Version, uint Seed)
@@ -39,7 +45,13 @@ public readonly record struct TrackCode(TrackTheme Theme, byte Version, uint See
     public static TrackCode Random(TrackTheme theme, Random? rng = null) =>
         Generated(theme, (uint)(rng ?? System.Random.Shared).Next() & SeedMask);
 
-    public static char ThemeLetter(TrackTheme theme) => theme == TrackTheme.Kitchen ? 'K' : 'L';
+    public static char ThemeLetter(TrackTheme theme) => theme switch
+    {
+        TrackTheme.Kitchen => 'K',
+        TrackTheme.Bathroom => 'B',
+        TrackTheme.Sandbox => 'S',
+        _ => 'L',
+    };
 
     public override string ToString()
     {
@@ -69,6 +81,12 @@ public readonly record struct TrackCode(TrackTheme Theme, byte Version, uint See
                 break;
             case 'K':
                 theme = TrackTheme.Kitchen;
+                break;
+            case 'B':
+                theme = TrackTheme.Bathroom;
+                break;
+            case 'S':
+                theme = TrackTheme.Sandbox;
                 break;
             default:
                 return false;
@@ -101,13 +119,13 @@ public static class TrackCatalog
 {
     /// <summary>Whether this game can build the track (a code from a newer generator version cannot be).</summary>
     public static bool CanBuild(TrackCode code) =>
-        code.IsClassic ? code.Seed < (uint)TrackLayouts.All.Length : code.Version == TrackGenerator.Version;
+        code.IsClassic ? code.Seed < (uint)TrackLayouts.All.Length : code.Version <= TrackGenerator.Version && code.Version >= TrackGenerator.MinVersion(code.Theme);
 
     /// <summary>The track for a code. Unknown codes give the first classic track.</summary>
     public static Track Create(TrackCode code)
     {
         if (!CanBuild(code)) return TrackLayouts.Create(TrackId.Toybox);
-        return code.IsClassic ? TrackLayouts.Create((TrackId)code.Seed) : TrackGenerator.Generate(code.Theme, code.Seed);
+        return code.IsClassic ? TrackLayouts.Create((TrackId)code.Seed) : TrackGenerator.Generate(code.Theme, code.Seed, code.Version);
     }
 }
 
@@ -136,7 +154,7 @@ public readonly record struct TrackSelection(TrackSource Source, TrackCode Next)
 
     /// <summary>
     /// Reads a choice from the command line: a classic by name (<c>toybox</c>, <c>kitchen</c>), a theme with a new
-    /// track every race (<c>random-playroom</c>, <c>random-kitchen</c>) or a track code (<c>L1-7KQ2MX</c>).
+    /// track every race (<c>random-playroom</c>, <c>random-kitchen</c>, <c>random-bathroom</c>) or a track code (<c>L1-7KQ2MX</c>).
     /// </summary>
     public static TrackSelection? Parse(string text)
     {
@@ -144,6 +162,8 @@ public readonly record struct TrackSelection(TrackSource Source, TrackCode Next)
         {
             case "random-playroom" or "random": return RandomOf(TrackTheme.Playroom);
             case "random-kitchen": return RandomOf(TrackTheme.Kitchen);
+            case "random-bathroom": return RandomOf(TrackTheme.Bathroom);
+            case "random-sandbox": return RandomOf(TrackTheme.Sandbox);
         }
 
         if (!char.IsAsciiDigit(text.Trim().FirstOrDefault()) && Enum.TryParse(text.Trim(), ignoreCase: true, out TrackId id) && Enum.IsDefined(id))

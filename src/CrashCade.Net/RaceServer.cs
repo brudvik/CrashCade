@@ -251,12 +251,12 @@ public sealed class RaceServer : IDisposable
     private void OnDropFromPlayer(Player player, ByteReader r)
     {
         int raceId = r.ReadInt();
-        (DropKind kind, int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime) = r.ReadMarblePatch();
+        (DropKind kind, int id, int owner, System.Numerics.Vector2 position, float radius, float lifetime, float level) = r.ReadMarblePatch();
         if (raceId != _raceId || _race == null || !_carByPlayer.TryGetValue(player.Id, out RaceCar? car) || owner != car.Id) return;
         if (id >> 16 != car.Id) return;
 
-        _race.World.AddPatch(id, owner, position, radius, lifetime, kind);
-        BroadcastDrop(new MarblePatch(id, owner, position, radius, 0f, 0f, kind), lifetime, except: player);
+        _race.World.AddPatch(id, owner, position, radius, lifetime, kind, level);
+        BroadcastDrop(new MarblePatch(id, owner, position, radius, 0f, 0f, kind, level), lifetime, except: player);
     }
 
     /// <summary>A player threw a rubber ball: roll it in the host's world (it can hit the bots) and tell everyone else.</summary>
@@ -357,6 +357,7 @@ public sealed class RaceServer : IDisposable
 
         _carByPlayer.Clear();
         _lastCarUpdate.Clear();
+        _lastExtras = [];
 
         foreach (Player player in players)
         {
@@ -428,6 +429,26 @@ public sealed class RaceServer : IDisposable
         var positions = new byte[race.Cars.Count];
         foreach (RaceStanding standing in standings) positions[standing.Car.Id] = (byte)standing.Position;
 
+        // Finish times, stats and scores change rarely: they ride along only when they changed, and now and
+        // then anyway in case that snapshot was lost (snapshots are unreliable).
+        ByteWriter extras = _extrasWriter.Begin(MessageType.Snapshot);
+        foreach (RaceCar car in race.Cars)
+        {
+            extras.WriteFloat(car.FinishTime ?? -1f);
+            extras.WriteByte((byte)Math.Min(car.SpinsCaused, 255));
+            extras.WriteByte((byte)Math.Min(car.TimesSpun, 255));
+            extras.WriteByte((byte)Math.Min(car.HeadOns, 255));
+            extras.WriteScore(car);
+        }
+
+        ReadOnlySpan<byte> extrasBytes = extras.Buffer.AsSpan(1, extras.Length - 1);
+        bool sendExtras = _tick - _lastExtrasTick >= ExtrasRefreshTicks || !extrasBytes.SequenceEqual(_lastExtras);
+        if (sendExtras)
+        {
+            _lastExtras = extrasBytes.ToArray();
+            _lastExtrasTick = _tick;
+        }
+
         ByteWriter w = _writer.Begin(MessageType.Snapshot);
         w.WriteInt(_raceId);
         w.WriteUInt(_tick);
@@ -436,22 +457,32 @@ public sealed class RaceServer : IDisposable
         w.WriteFloat(race.RaceTime);
         w.WriteFloat(race.CountdownRemaining);
         w.WriteFloat(race.GraceRemaining ?? -1f);
-        w.WriteBool(_series?.Over ?? false);
+        w.WriteByte((byte)((_series?.Over ?? false ? 1 : 0) | (sendExtras ? 2 : 0)));
         w.WriteByte((byte)race.Cars.Count);
         foreach (RaceCar car in race.Cars)
         {
             w.WriteCarState(car.State, car.Input.Steer);
             w.WriteByte((byte)Math.Min(car.Laps.LapsCompleted, race.Settings.Laps));
             w.WriteByte(positions[car.Id]);
-            w.WriteFloat(car.FinishTime ?? -1f);
-            w.WriteByte((byte)Math.Min(car.SpinsCaused, 255));
-            w.WriteByte((byte)Math.Min(car.TimesSpun, 255));
-            w.WriteByte((byte)Math.Min(car.HeadOns, 255));
-            w.WriteScore(car);
         }
 
+        if (sendExtras)
+        {
+            foreach (byte b in extrasBytes) w.WriteByte(b);
+        }
+
+        LastSnapshotBytes = w.Length;
         Broadcast(w, Delivery.Unreliable);
     }
+
+    /// <summary>Size of the latest snapshot in bytes (for tests and diagnostics).</summary>
+    public int LastSnapshotBytes { get; private set; }
+
+    /// <summary>Extras are sent at least this often even when nothing changed: 20 ticks = a third of a second.</summary>
+    private const int ExtrasRefreshTicks = 20;
+    private readonly ByteWriter _extrasWriter = new();
+    private byte[] _lastExtras = [];
+    private uint _lastExtrasTick;
 
     private void BroadcastLobby()
     {

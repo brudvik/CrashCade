@@ -44,6 +44,28 @@ public partial class MainMenu : CanvasLayer
     /// <summary>The number of track choices before the code choice (the code choice is index <see cref="CodeChoice"/>).</summary>
     public const int CodeChoice = 4;
 
+    /// <summary>Random bathroom: appended after the code choice in the settings, listed before it in the menu.</summary>
+    public const int RandomBathroomChoice = 5;
+
+    /// <summary>Random sandbox: appended after random bathroom in the settings, listed before the code in the menu.</summary>
+    public const int RandomSandboxChoice = 6;
+
+    /// <summary>The highest track choice there is.</summary>
+    public const int LastTrackChoice = RandomSandboxChoice;
+
+    /// <summary>The track choices (see <see cref="ClientSettings.Track"/>) in the order the menu lists them.</summary>
+    private static readonly int[] TrackMenuOrder = [0, 1, 2, 3, RandomBathroomChoice, RandomSandboxChoice, CodeChoice];
+
+    /// <summary>The theme of a "random" track choice, or null for a classic or a code.</summary>
+    public static CrashCade.Sim.TrackTheme? RandomTheme(int choice) => choice switch
+    {
+        2 => CrashCade.Sim.TrackTheme.Playroom,
+        3 => CrashCade.Sim.TrackTheme.Kitchen,
+        RandomBathroomChoice => CrashCade.Sim.TrackTheme.Bathroom,
+        RandomSandboxChoice => CrashCade.Sim.TrackTheme.Sandbox,
+        _ => null,
+    };
+
     /// <summary>The car's colour or hat was changed.</summary>
     public event Action<CrashCade.Sim.CarLook>? LookChanged;
 
@@ -246,9 +268,10 @@ public partial class MainMenu : CanvasLayer
     {
         var rows = new VBoxContainer();
         rows.AddThemeConstantOverride("separation", 6);
-        rows.AddChild(Choice("Bane:", ["Lekerommet", "Kjøkkenet", "Tilfeldig lekerom", "Tilfeldig kjøkken", "Banekode"], settings.Track, choice =>
+        int trackIndex = Math.Max(0, Array.IndexOf(TrackMenuOrder, settings.Track));
+        rows.AddChild(Choice("Bane:", ["Lekerommet", "Kjøkkenet", "Tilfeldig lekerom", "Tilfeldig kjøkken", "Tilfeldig bad", "Tilfeldig sandkasse", "Banekode"], trackIndex, index =>
         {
-            TrackChanged?.Invoke(choice);
+            TrackChanged?.Invoke(TrackMenuOrder[index]);
         }));
         _trackChoice = (OptionButton)rows.GetChild(0).GetChild(1);
 
@@ -278,7 +301,8 @@ public partial class MainMenu : CanvasLayer
     /// <summary>Shows the track choice and, for the generated ones, its code and whether it is saved.</summary>
     public void ShowTrack(int choice, string code, bool editable, bool saved, IReadOnlyList<(string Code, string Label)> savedTracks)
     {
-        if (_trackChoice.Selected != choice) _trackChoice.Selected = choice;
+        int index = Math.Max(0, Array.IndexOf(TrackMenuOrder, choice));
+        if (_trackChoice.Selected != index) _trackChoice.Selected = index;
         _codeRow.Visible = choice >= 2;
         if (_trackCode.Text != code && (!editable || !_trackCode.HasFocus())) _trackCode.Text = code;
         _trackCode.Editable = editable;

@@ -14,6 +14,8 @@ public static class GameInput
     public const string UseItem = "use_item";
     public const string Boost = "boost";
     public const string ResetCar = "reset_car";
+    public const string Horn = "horn";
+    public const string CycleCamera = "cycle_camera";
     public const string ToggleTuning = "toggle_tuning";
     public const string ToggleMusic = "toggle_music";
     public const string ToggleFps = "toggle_fps";
@@ -31,6 +33,8 @@ public static class GameInput
         (Drift, "Drift"),
         (Boost, "Fyr av boost"),
         (UseItem, "Bruk gave"),
+        (Horn, "Tut med hornet"),
+        (CycleCamera, "Bytt kamera"),
         (ResetCar, "Tilbake på banen"),
     ];
 
@@ -44,6 +48,8 @@ public static class GameInput
         [Boost] = [Key.Q, Key.Enter],
         [UseItem] = [Key.E, Key.Ctrl],
         [ResetCar] = [Key.R],
+        [Horn] = [Key.H],
+        [CycleCamera] = [Key.C],
     };
 
     /// <summary>Changes whenever a key binding changes, so on-screen key hints know to refresh.</summary>
@@ -76,6 +82,13 @@ public static class GameInput
 
         Add(UseItem, 0.5f, DefaultKeys[UseItem]);
         AddJoyButton(UseItem, JoyButton.X);
+
+        Add(Horn, 0.5f, DefaultKeys[Horn]);
+        AddJoyButton(Horn, JoyButton.DpadUp);
+        AddJoyButton(Horn, JoyButton.LeftStick);
+
+        Add(CycleCamera, 0.5f, DefaultKeys[CycleCamera]);
+        AddJoyButton(CycleCamera, JoyButton.RightStick);
 
         Add(ResetCar, 0.5f, DefaultKeys[ResetCar]);
         AddJoyButton(ResetCar, JoyButton.Back);
@@ -174,7 +187,8 @@ public static class GameInput
         Input.GetAxis(SteerLeft, SteerRight),
         Input.IsActionPressed(Drift),
         Input.IsActionPressed(UseItem),
-        Input.IsActionPressed(Boost));
+        Input.IsActionPressed(Boost),
+        Input.IsActionPressed(Horn));
 
     private static void Add(string action, float deadzone, params Key[] keys)
     {

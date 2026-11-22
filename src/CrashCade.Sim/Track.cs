@@ -61,8 +61,10 @@ public sealed class Track
     {
         var points = new List<Vector2>();
         int n = controlPoints.Count;
+        var firstSample = new int[n];
         for (int i = 0; i < n; i++)
         {
+            firstSample[i] = points.Count;
             Vector2 p0 = controlPoints[(i - 1 + n) % n];
             Vector2 p1 = controlPoints[i];
             Vector2 p2 = controlPoints[(i + 1) % n];
@@ -74,7 +76,7 @@ public sealed class Track
             }
         }
 
-        return new Track(points.ToArray(), width / 2f) { ControlPoints = controlPoints.ToArray() };
+        return new Track(points.ToArray(), width / 2f) { ControlPoints = controlPoints.ToArray(), _controlSamples = firstSample };
     }
 
     /// <summary>
@@ -124,6 +126,34 @@ public sealed class Track
             outward);
     }
 
+    private int[]? _controlSamples;
+
+    /// <summary>
+    /// Distance along the track of control point <paramref name="index"/>: each one is the first sample of its span.
+    /// Exact even where the track crosses itself (a nearest-point lookup could land on the other pass there).
+    /// </summary>
+    public float ControlPointDistance(int index) =>
+        _controlSamples is { } samples ? _cumulative[samples[index]] : Query(ControlPoints![index]).Distance;
+
+    /// <summary>The centreline segment at a distance along the track (a good hint for <see cref="Query"/>).</summary>
+    public int SegmentAt(float distance)
+    {
+        float d = Wrap(distance);
+        int lo = 0;
+        int hi = _points.Length - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            if (_cumulative[mid] <= d) lo = mid;
+            else hi = mid - 1;
+        }
+
+        return lo;
+    }
+
+    /// <summary>Distance along the track of grid slot <paramref name="index"/> (see <see cref="GridSlot"/>).</summary>
+    public float GridDistance(int index) => Length - 8f - index / 2 * 8f;
+
     /// <summary>A distance along the centreline brought into [0, <see cref="Length"/>).</summary>
     public float Wrap(float distance) => ((distance % Length) + Length) % Length;
 
@@ -152,9 +182,8 @@ public sealed class Track
     /// <summary>Start grid: two columns behind the start line.</summary>
     public (Vector2 Position, float Heading) GridSlot(int index)
     {
-        int row = index / 2;
         int column = index % 2;
-        (Vector2 p, Vector2 t) = SampleAt(Length - 8f - row * 8f);
+        (Vector2 p, Vector2 t) = SampleAt(GridDistance(index));
         Vector2 normal = new(-t.Y, t.X);
         float offset = MathF.Min(3.5f, HalfWidth * 0.5f) * (column == 0 ? -1f : 1f);
         return (p + normal * offset, MathF.Atan2(t.Y, t.X));

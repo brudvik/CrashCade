@@ -83,6 +83,7 @@ public partial class Main : Node3D
 
     public override void _Ready()
     {
+        CrashLog.Install();
         GameInput.RegisterActions();
         GameInput.ImportKeys(_settings.Keys);
         Loc.Language = Loc.FromSetting(_settings.Language);
@@ -169,6 +170,9 @@ public partial class Main : Node3D
         if (HasArg("--trophies")) OpenTrophies();
 
         Effects.Disabled = HasArg("--no-fx");
+        TrackProps.ForceShower = HasArg("--shower-on");
+        TrackProps.ForceDigger = HasArg("--digger-on");
+        if (ArgValue("--camera") is { } camera) _settings.Camera = Math.Max(0, Array.FindIndex(["above", "behind", "driver"], c => c == camera));
         if (HasArg("--no-skids")) skids.ProcessMode = ProcessModeEnum.Disabled;
         if (HasArg("--no-outline")) _camera.GetNode<Node3D>("OutlinePass").Visible = false;
         if (HasArg("--no-shadows")) GetNode<DirectionalLight3D>("Sun").ShadowEnabled = false;
@@ -260,6 +264,8 @@ public partial class Main : Node3D
             _settings.MusicOn = !_audio.MusicMuted;
             _settings.Save();
         }
+
+        if (Input.IsActionJustPressed(GameInput.CycleCamera) && _session?.LocalCar != null && GetViewport().GuiGetFocusOwner() is not LineEdit) CycleCamera();
 
         if (Input.IsActionJustPressed(GameInput.ToggleFps) && GetViewport().GuiGetFocusOwner() is not LineEdit)
         {
@@ -369,9 +375,13 @@ public partial class Main : Node3D
 
             _camera.Frame(Playroom.PodiumCenter + new Vector3(5f, 2.5f, 0), new Vector3(0, 10, 22), delta);
             _speedLines.SetTarget(0f, delta);
+            ShowLocalCar(local, true, true);
+            Effects.WordScale = 1f;
+            CarVisual.LabelScale = 1f;
         }
         else if (view.Phase == RacePhase.Countdown && view.CountdownRemaining > 3f && session.Track is { } track)
         {
+            ShowLocalCar(local, true, true);
             // Intro: glide backwards along the track towards the grid, high up.
             float t = (view.CountdownRemaining - 3f) / 2f;
             (System.Numerics.Vector2 p, _) = track.SampleAt(track.Length - 8f + 150f * t);
@@ -382,7 +392,14 @@ public partial class Main : Node3D
         {
             _podiumShown = false;
             bool boosting = _visuals.VisualOf(local)?.Boosting == true;
-            _camera.Follow(_visuals.PositionOf(local), local.State.Velocity.ToGodot(), delta, boosting ? 0.12f : 0f);
+            float tunnel = session.Track is { } followTrack ? TunnelBlend(followTrack, local) : 0f;
+            CameraView cameraView = RaceCamera;
+            Effects.WordScale = cameraView == CameraView.Above ? 1f : 0.4f;
+            CarVisual.LabelScale = cameraView == CameraView.Above ? 1f : 0.45f;
+            // From behind, the camera also goes low under an overpass, or it would sit inside the deck.
+            float low = cameraView == CameraView.Behind && session.Track is { } underTrack ? MathF.Max(tunnel, UnderpassBlend(underTrack, local)) : tunnel;
+            _camera.Follow(_visuals.PositionOf(local), local.State.Velocity.ToGodot(), delta, boosting ? 0.12f : 0f, low, local.State.Forward.ToGodot(), cameraView);
+            ShowLocalCar(local, cameraView != CameraView.Driver, tunnel < 0.2f && cameraView == CameraView.Above);
             _speedLines.SetTarget(boosting ? 1f : 0f, delta);
         }
         if (HasArg("--open-pause") && !_pauseOpenedForTest && view.Phase == RacePhase.Racing && view.RaceTime > 2f)
@@ -634,12 +651,101 @@ public partial class Main : Node3D
         OpenSettings(tab);
     }
 
+    /// <summary>
+    /// 1 while the car is about to drive under an overpass or is under it (the camera 10 m behind is then under the
+    /// deck too), easing to 0 within 10 m either side.
+    /// </summary>
+    private static float UnderpassBlend(Track track, RaceCar car)
+    {
+        float best = 0f;
+        foreach (Overpass o in track.Features.Overpasses)
+        {
+            float d = TrackFeatures.Delta(track, o.LowerCenter, car.State.TrackDistance);
+            float blend = d < -28f ? 1f + (d + 28f) / 10f : d > 14f ? 1f - (d - 14f) / 10f : 1f;
+            best = MathF.Max(best, Mathf.SmoothStep(0f, 1f, Mathf.Clamp(blend, 0f, 1f)));
+        }
+
+        return best;
+    }
+
+    /// <summary>The race camera from the settings.</summary>
+    private CameraView RaceCamera => (CameraView)Math.Clamp(_settings.Camera, 0, FollowCamera.ViewNames.Length - 1);
+
+    /// <summary>The own car is hidden in the driver's view (the camera sits in it); its name only shows from above.</summary>
+    private void ShowLocalCar(RaceCar local, bool car, bool name)
+    {
+        if (_visuals.VisualOf(local) is not { } visual) return;
+        visual.Visible = car;
+        visual.SetNameVisible(name);
+    }
+
+    /// <summary>The camera key in a race: the next view, saved, and its name on screen.</summary>
+    private void CycleCamera()
+    {
+        _settings.Camera = ((int)RaceCamera + 1) % FollowCamera.ViewNames.Length;
+        _settings.Save();
+        _hud.CameraChanged(FollowCamera.ViewNames[_settings.Camera]);
+    }
+
+    /// <summary>
+    /// How far the camera has gone down behind the car for a tunnel (0 = up above as usual, 1 = low behind it):
+    /// down over the last 18 m before the mouth, back up over the first 12 m after the exit.
+    /// </summary>
+    private static float TunnelBlend(Track track, RaceCar car)
+    {
+        float best = 0f;
+        float d = car.State.TrackDistance;
+        foreach (Tunnel tunnel in track.Features.Tunnels)
+        {
+            float into = TrackFeatures.Delta(track, tunnel.Start, d);
+            float past = TrackFeatures.Delta(track, tunnel.End, d);
+            float blend = into < -18f || past > 12f ? 0f
+                : into < 0f ? 1f + into / 18f
+                : past > 0f ? 1f - past / 12f
+                : 1f;
+            best = MathF.Max(best, Mathf.SmoothStep(0f, 1f, blend));
+        }
+
+        return best;
+    }
+
+    private int _appliedGraphics = -1;
+
+    /// <summary>
+    /// Graphics quality from the settings. Low: no ink outlines, no shadows, no glow, 3D at 75 % resolution
+    /// (FSR upscaled) and fewer particles. Medium: smaller, shorter shadows and no glow. High: everything.
+    /// The <c>--no-outline/--no-shadows/--no-skids</c> test flags still switch things off on top.
+    /// </summary>
+    private void ApplyGraphics()
+    {
+        int quality = Math.Clamp(_settings.Graphics, 0, 2);
+        if (quality == _appliedGraphics) return;
+        _appliedGraphics = quality;
+        bool low = quality == 0;
+        bool high = quality == 2;
+
+        _camera.GetNode<Node3D>("OutlinePass").Visible = !low && !HasArg("--no-outline");
+        var sun = GetNode<DirectionalLight3D>("Sun");
+        sun.ShadowEnabled = !low && !HasArg("--no-shadows");
+        sun.DirectionalShadowMaxDistance = high ? 90f : 60f;
+        RenderingServer.DirectionalShadowAtlasSetSize(high ? 4096 : 2048, true);
+        if (GetNodeOrNull<WorldEnvironment>("Environment") is { Environment: { } environment }) environment.GlowEnabled = !low;
+
+        Viewport viewport = GetViewport();
+        viewport.Scaling3DMode = low ? Viewport.Scaling3DModeEnum.Fsr : Viewport.Scaling3DModeEnum.Bilinear;
+        viewport.Scaling3DScale = low ? 0.75f : 1f;
+        Effects.Reduced = low;
+        skids.ProcessMode = low || HasArg("--no-skids") ? ProcessModeEnum.Disabled : ProcessModeEnum.Inherit;
+        if (low) skids.Clear();
+    }
+
     /// <summary>Sound, HUD and display settings from <see cref="ClientSettings"/>.</summary>
     private void ApplySettings()
     {
         _audio.ApplyVolumes(_settings.MasterVolume, _settings.MusicVolume, _settings.SfxVolume, _settings.MusicOn);
         _fps.Visible = _settings.ShowFps;
         FollowCamera.ShakeEnabled = _settings.CameraShake;
+        ApplyGraphics();
 
         // Recordings and headless runs pick their own window; don't fight them.
         string[] engineArgs = OS.GetCmdlineArgs();
@@ -730,9 +836,58 @@ public partial class Main : Node3D
         if (had) _hud.NewRecord(lap, best);
     }
 
+    private readonly Dictionary<int, (bool Horn, bool Ink, bool Shrink, bool Magnet)> _carFlags = [];
+    private bool _wasShowered;
+
+    /// <summary>
+    /// Horns, ink, shrink rays and magnets, picked up from the car states rather than events so they work the same
+    /// for other players' cars online (only a flag travels). Runs in every phase: the horn works on the podium too.
+    /// </summary>
+    private void ReactToCarFlags()
+    {
+        if (_session == null) return;
+        foreach (RaceCar car in _session.Cars)
+        {
+            CarState s = car.State;
+            (bool Horn, bool Ink, bool Shrink, bool Magnet) now = (s.HornTime > 0f, s.InkTime > 0f, s.ShrinkTime > 0f, s.MagnetTime > 0f);
+            _carFlags.TryGetValue(car.Id, out var was);
+            _carFlags[car.Id] = now;
+            if (now == was) continue;
+
+            bool local = car == _session.LocalCar;
+            Vector3 at = _visuals.PositionOf(car);
+            if (now.Horn && !was.Horn)
+            {
+                int variant = Horns.VariantFor(car.Look.Hat);
+                _audio.CarHorn(at, variant, local);
+                _effects.Word(at + new Vector3(0, 2.4f, 0), Loc.T(Horns.Word(variant)), Palette.Car(car.Look.Color).Lightened(0.35f), 0.9f);
+                _visuals.VisualOf(car)?.Honk();
+            }
+
+            if (now.Ink && !was.Ink)
+            {
+                _audio.Splat(at);
+                _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("SPLÆSJ!"), new Color(0.55f, 0.45f, 0.9f), 1.4f);
+            }
+
+            if (now.Shrink && !was.Shrink)
+            {
+                _audio.Zap(at);
+                _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("KRYMP!"), new Color(0.45f, 1f, 0.7f), 1.4f);
+            }
+
+            if (now.Magnet && !was.Magnet)
+            {
+                _audio.Magnet(at);
+                _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("MAGNET!"), new Color(1f, 0.4f, 0.4f));
+            }
+        }
+    }
+
     /// <summary>Sounds and comic words for what happened to the cars this tick: gifts, items, the ball, marbles.</summary>
     private void ReactToCarEvents()
     {
+        ReactToCarFlags();
         if (_session?.World is not { } world || _session.View?.Phase == RacePhase.Finished) return;
         foreach (RaceCar car in _session.Cars)
         {
@@ -787,6 +942,26 @@ public partial class Main : Node3D
             }
 
             if ((events & CarEvents.MarbleHit) != 0) _audio.Marbles(at);
+            if ((events & CarEvents.CastleSmashed) != 0)
+            {
+                _audio.Splat(at);
+                _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("SMULDER!"), new Color(1f, 0.85f, 0.55f), 1.3f);
+            }
+
+            if ((events & CarEvents.ChannelSplash) != 0)
+            {
+                _audio.Splash(at);
+                _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("PLASK!"), new Color(0.55f, 0.85f, 1f), 1.3f);
+            }
+
+            if ((events & CarEvents.DrainSwirled) != 0)
+            {
+                _audio.Splash(at);
+                _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("GLUGG!"), new Color(0.55f, 0.85f, 1f), 1.4f);
+            }
+
+            bool showered = (events & CarEvents.Showered) != 0;
+            if (local && showered && !_wasShowered) _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("PLASK!"), new Color(0.6f, 0.9f, 1f));
             if ((events & CarEvents.FakeBoxHit) != 0)
             {
                 _audio.BallHit(at);
@@ -814,6 +989,8 @@ public partial class Main : Node3D
             if (local && (events & CarEvents.SlipstreamBoost) != 0) _effects.Word(at + new Vector3(0, 1.5f, 0), Loc.T("SLIPSTRØM!"), new Color(0.55f, 0.95f, 1f));
             if (local && (events & CarEvents.PadBoost) != 0) _camera.Punch(6f);
         }
+
+        _wasShowered = _session.LocalCar is { } me && (me.State.Events & CarEvents.Showered) != 0;
     }
 
     /// <summary>Countdown beeps, the start signal and the lap chime.</summary>
@@ -1215,11 +1392,11 @@ public partial class Main : Node3D
     private int CarCount() => Math.Clamp(_settings.CarCount, 1, Math.Min(Protocol.MaxPlayers, OfflineSession.MaxBots + 1));
 
     /// <summary>The menu's track choice (see <see cref="ClientSettings.Track"/>).</summary>
-    private int TrackChoice() => Math.Clamp(_settings.Track, 0, MainMenu.CodeChoice);
+    private int TrackChoice() => Math.Clamp(_settings.Track, 0, MainMenu.LastTrackChoice);
 
     /// <summary>
     /// The tracks from the menu: a classic, a random one per race (starting with <see cref="_randomPreview"/>) or a
-    /// typed code; or from <c>--track toybox|kitchen|random-playroom|random-kitchen|CODE</c> (for tests, not saved).
+    /// typed code; or from <c>--track toybox|kitchen|random-playroom|random-kitchen|random-bathroom|random-sandbox|CODE</c> (for tests, not saved).
     /// </summary>
     private TrackSelection SelectedTracks()
     {
@@ -1231,12 +1408,14 @@ public partial class Main : Node3D
 
         if (_argTracks is { } fromArgs) return fromArgs;
         int choice = TrackChoice();
+        if (MainMenu.RandomTheme(choice) is { } theme)
+        {
+            if (_randomPreview is not { } preview || preview.Theme != theme) _randomPreview = TrackCode.Random(theme);
+            return new TrackSelection(TrackSource.Random, _randomPreview.Value);
+        }
+
         switch (choice)
         {
-            case 2 or 3:
-                TrackTheme theme = choice == 3 ? TrackTheme.Kitchen : TrackTheme.Playroom;
-                if (_randomPreview is not { } preview || preview.Theme != theme) _randomPreview = TrackCode.Random(theme);
-                return new TrackSelection(TrackSource.Random, _randomPreview.Value);
             case MainMenu.CodeChoice:
                 return TrackCode.TryParse(_settings.TrackCode, out TrackCode? code) && TrackCatalog.CanBuild(code.Value)
                     ? TrackSelection.Fixed(code.Value)
@@ -1249,7 +1428,7 @@ public partial class Main : Node3D
     /// <summary>A race has been started on the coming random track: the menu gets a fresh one for next time.</summary>
     private void TrackStarted()
     {
-        if (TrackChoice() is 2 or 3) _randomPreview = null;
+        if (MainMenu.RandomTheme(TrackChoice()) != null) _randomPreview = null;
         _argTracks = _argTracks?.Advance();
         RefreshMenuTrack();
     }
@@ -1258,9 +1437,9 @@ public partial class Main : Node3D
     private void RollNewTrack()
     {
         int choice = TrackChoice();
-        if (choice is 2 or 3)
+        if (MainMenu.RandomTheme(choice) is { } randomTheme)
         {
-            _randomPreview = TrackCode.Random(choice == 3 ? TrackTheme.Kitchen : TrackTheme.Playroom);
+            _randomPreview = TrackCode.Random(randomTheme);
         }
         else if (choice == MainMenu.CodeChoice)
         {
@@ -1330,6 +1509,7 @@ public partial class Main : Node3D
         _playroom = new Playroom { Name = "Playroom" };
         AddChild(_playroom);
         _playroom.Build(_menuTrack);
+        if (GetNodeOrNull<WorldEnvironment>("Environment") is { Environment: { } environment }) _playroom.ApplyAtmosphere(environment);
         _visuals?.SetPlayroom(_playroom);
         _hud?.SetTrack(_menuTrack);
         skids?.Clear();

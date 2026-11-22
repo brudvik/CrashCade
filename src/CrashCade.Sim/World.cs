@@ -4,12 +4,12 @@ namespace CrashCade.Sim;
 
 public sealed class RaceCar
 {
-    public RaceCar(int id, CarParams parameters, Track track, Vector2 position, float heading)
+    public RaceCar(int id, CarParams parameters, Track track, Vector2 position, float heading, float? distance = null)
     {
         Id = id;
         Params = parameters;
         Laps = null!; // set by ResetTo
-        ResetTo(track, position, heading);
+        ResetTo(track, position, heading, distance);
     }
 
     public int Id { get; }
@@ -67,6 +67,9 @@ public sealed class RaceCar
     /// <summary>The boost button was down last tick.</summary>
     internal bool BoostWasDown;
 
+    /// <summary>The horn button was down last tick.</summary>
+    internal bool HornWasDown;
+
     /// <summary>The gift-box row this car last got a gift from, and when: one gift per row per pass.</summary>
     internal int LastGiftRow = -1;
     internal float LastGiftAt = -10f;
@@ -95,11 +98,14 @@ public sealed class RaceCar
     /// <summary>Came last in the previous race: wears the rotten egg this race. Only for show.</summary>
     public bool RottenEgg { get; set; }
 
-    /// <summary>Puts the car at a standstill at the given spot and clears all lap and race progress.</summary>
-    public void ResetTo(Track track, Vector2 position, float heading)
+    /// <summary>
+    /// Puts the car at a standstill at the given spot and clears all lap and race progress. <paramref name="distance"/>,
+    /// if known, picks the right pass where the track crosses itself.
+    /// </summary>
+    public void ResetTo(Track track, Vector2 position, float heading, float? distance = null)
     {
         State = new CarState { Position = position, Heading = heading };
-        TrackQuery q = track.Query(position);
+        TrackQuery q = track.Query(position, distance is { } d ? track.SegmentAt(d) : -1);
         TrackHint = q.Segment;
         State.TrackDistance = q.Distance;
         PreviousState = State;
@@ -112,6 +118,7 @@ public sealed class RaceCar
         FinishTime = null;
         UseItemWasDown = false;
         BoostWasDown = false;
+        HornWasDown = false;
         LastGiftRow = -1;
         LastGiftAt = -10f;
         DropCount = 0;
@@ -171,6 +178,7 @@ public sealed class World
         Hazards = new Hazards(track, seed);
         _rng = new Random(seed);
         _boxReadyAt = track.Features.ItemBoxRows.Select(r => new float[r.Laterals.Length]).ToArray();
+        _castleReadyAt = new float[track.Features.Castles.Count];
     }
 
     public Track Track { get; }
@@ -210,6 +218,9 @@ public sealed class World
 
     public TrainState Train => HazardTime >= 0f ? Hazards.Train(HazardTime) : default;
 
+    /// <summary>The bathroom shower: off, dripping or running.</summary>
+    public ShowerState Shower => HazardTime >= 0f ? Hazards.Shower(HazardTime) : default;
+
     /// <summary>The ball (the kitchen's egg) rolling across the road, unless it is an egg that has cracked.</summary>
     public BallState? Ball => HazardTime >= 0f && Hazards.Ball(HazardTime) is { } ball && ball.Start != _crackedEgg ? ball : null;
 
@@ -222,14 +233,22 @@ public sealed class World
     /// <summary>Whether this ball from the schedule is an egg that has already cracked.</summary>
     public bool IsCracked(in BallState ball) => ball.Start == _crackedEgg;
 
+    private readonly float[] _castleReadyAt;
+
+    /// <summary>Whether a sand castle on the track stands (it is rubble for a while after a car went through).</summary>
+    public bool CastleStanding(int index) => _castleReadyAt[index] <= Clock;
+
+    /// <summary>The sandbox digger: away, or at work on its spot.</summary>
+    public DiggerState Digger => HazardTime >= 0f ? Hazards.Digger(HazardTime) : default;
+
     /// <summary>Whether a gift box is there to be picked up (it is gone for a moment after someone takes it).</summary>
     public bool BoxReady(int row, int index) => _boxReadyAt[row][index] <= Clock;
 
     /// <summary>Adds marbles dropped in someone else's game. Ignored if already known.</summary>
-    public void AddPatch(int id, int ownerId, Vector2 position, float radius, float lifetime, DropKind kind = DropKind.Marbles)
+    public void AddPatch(int id, int ownerId, Vector2 position, float radius, float lifetime, DropKind kind = DropKind.Marbles, float level = 0f)
     {
         if (_patches.Any(p => p.Id == id)) return;
-        _patches.Add(new MarblePatch(id, ownerId, position, radius, Clock + lifetime, Clock + 1.5f, kind));
+        _patches.Add(new MarblePatch(id, ownerId, position, radius, Clock + lifetime, Clock + 1.5f, kind, level));
 
         // Someone cracked the egg in their game: it is gone here too.
         if (kind == DropKind.Yolk && Ball is { } egg && Vector2.Distance(egg.Position, position) < 10f) _crackedEgg = egg.Start;
@@ -300,7 +319,7 @@ public sealed class World
     public RaceCar AddCar(CarParams parameters)
     {
         (Vector2 position, float heading) = Track.GridSlot(_cars.Count);
-        var car = new RaceCar(_cars.Count, parameters, Track, position, heading);
+        var car = new RaceCar(_cars.Count, parameters, Track, position, heading, Track.GridDistance(_cars.Count));
         _cars.Add(car);
         return car;
     }
@@ -311,7 +330,7 @@ public sealed class World
         foreach (RaceCar car in _cars)
         {
             (Vector2 position, float heading) = Track.GridSlot(car.Id);
-            car.ResetTo(Track, position, heading);
+            car.ResetTo(Track, position, heading, Track.GridDistance(car.Id));
         }
 
         _patches.Clear();
@@ -319,6 +338,7 @@ public sealed class World
         _balls.Clear();
         _crackedEgg = float.NaN;
         foreach (float[] row in _boxReadyAt) Array.Clear(row);
+        Array.Clear(_castleReadyAt);
     }
 
     public void ResetCar(RaceCar car)
@@ -339,6 +359,8 @@ public sealed class World
         float last = _cars.Where(c => !c.Finished && c.Skill.CatchUpScale > 0f).Select(c => c.Laps.RaceDistance).DefaultIfEmpty(leader).Min();
         TrainState train = Train;
         BallState? ball = Ball;
+        ShowerState shower = Shower;
+        DiggerState digger = Digger;
 
         foreach (RaceCar car in _cars)
         {
@@ -366,15 +388,30 @@ public sealed class World
 
                 car.State.Headwind = headwind;
                 car.State.BubbleTime = MathF.Max(0f, car.State.BubbleTime - TickDelta);
-                CarPhysics.Step(ref car.State, car.Input, p, TickDelta, car.Skill.SpeedScale * (1f + car.State.CatchUp - headwind));
+                car.State.HornTime = MathF.Max(0f, car.State.HornTime - TickDelta);
+                car.State.InkTime = MathF.Max(0f, car.State.InkTime - TickDelta);
+                car.State.ShrinkTime = MathF.Max(0f, car.State.ShrinkTime - TickDelta);
+                car.State.MagnetTime = MathF.Max(0f, car.State.MagnetTime - TickDelta);
+                RaceCar? magnetTarget = car.State.MagnetTime > 0f ? MagnetTarget(car) : null;
+                float speedFactor = car.Skill.SpeedScale * (1f + car.State.CatchUp - headwind)
+                    * (car.State.ShrinkTime > 0f ? p.ShrinkSpeed : 1f)
+                    * (magnetTarget != null ? 1f + p.MagnetSpeedBonus : 1f);
+                CarPhysics.Step(ref car.State, car.Input, p, TickDelta, speedFactor);
+                if (magnetTarget != null) PullTowards(car, magnetTarget);
                 TrackCollision.Resolve(ref car.State, p, Track, ref car.TrackHint);
+                car.State.Ground = Track.Features.RoadHeightAt(Track, car.State.TrackDistance);
                 TrackHazards.BoostPads(ref car.State, p, Track);
                 TrackHazards.Ramps(ref car.State, car.PreviousState.TrackDistance, p, Track);
                 TrackHazards.Surfaces(ref car.State, p, Track, TickDelta);
+                TrackHazards.Drains(ref car.State, p, Track, TickDelta);
+                if (shower.Phase == ShowerPhase.On) TrackHazards.Shower(ref car.State, p, Track, TickDelta);
+                TrackHazards.Channels(ref car.State, p, Track);
+                TrackHazards.DeepSand(ref car.State, p, Track, digger, TickDelta);
                 if (train.Phase == TrainPhase.Closed) TrackHazards.ClosedCrossing(ref car.State, p, Track);
-                if (ball is { } b && TrackHazards.HitByBall(ref car.State, p, b) && EggBreaks && b.Start != _crackedEgg) CrackEgg(car, b);
+                if (ball is { } b && car.State.Ground < 0.5f && TrackHazards.HitByBall(ref car.State, p, b) && EggBreaks && b.Start != _crackedEgg) CrackEgg(car, b);
                 UseItem(car);
                 FireBoost(car);
+                Horn(car);
                 Slipstream(car);
                 if (TrackHazards.OffBridge(car.State, p, Track)) StartFall(car);
             }
@@ -384,10 +421,14 @@ public sealed class World
                 car.TrackHint = q.Segment;
                 car.State.TrackDistance = q.Distance;
                 car.State.Lateral = q.Lateral;
+                car.State.Ground = Track.Features.RoadHeightAt(Track, q.Distance);
+                // Not sent: worked out from where the car is, so a remote car leans up the tunnel wall too.
+                car.State.WallRide = TrackCollision.TunnelWallRide(Track, q.Distance, q.Lateral, car.Params.Radius);
             }
         }
 
         ItemBoxes();
+        Castles();
         MarblePatches();
         RollBalls();
 
@@ -400,13 +441,14 @@ public sealed class World
                 if (!a.Simulated && !b.Simulated) continue;
                 if (a.State.Falling || b.State.Falling) continue;
 
-                // One flying over the other.
-                if (MathF.Abs(a.State.Height - b.State.Height) > 1f)
+                // One above the other: flying over it (a jump, which scores), or on an overpass above it (which doesn't).
+                if (MathF.Abs(a.State.Level - b.State.Level) > 1f)
                 {
-                    RaceCar flyer = a.State.Height > b.State.Height ? a : b;
+                    RaceCar flyer = a.State.Level > b.State.Level ? a : b;
                     RaceCar below = flyer == a ? b : a;
                     float reach = a.Params.Radius + b.Params.Radius;
-                    if (flyer.Simulated && Vector2.DistanceSquared(a.State.Position, b.State.Position) < reach * reach && flyer.FlownOver.Add(below.Id))
+                    bool jumping = flyer.State.Height > 1f && MathF.Abs(a.State.Ground - b.State.Ground) < 1f;
+                    if (jumping && flyer.Simulated && Vector2.DistanceSquared(a.State.Position, b.State.Position) < reach * reach && flyer.FlownOver.Add(below.Id))
                     {
                         _scoreEvents.Add(new ScoreEvent(flyer.Id, ScoreKind.Flyover));
                     }
@@ -541,6 +583,9 @@ public sealed class World
             case ItemKind.FakeBox:
                 Drop(car, DropKind.FakeBox, TrackFeatures.ItemBoxRadius, p.FakeBoxLifetime);
                 break;
+            case ItemKind.SandBucket:
+                Drop(car, DropKind.Castle, SandCastle.Radius, p.BucketCastleLifetime);
+                break;
             case ItemKind.Bubble:
                 s.BubbleTime = p.BubbleTime;
                 break;
@@ -567,22 +612,94 @@ public sealed class World
                 // One joker per race.
                 car.JokerAllowed = false;
                 break;
+            case ItemKind.Magnet:
+                s.MagnetTime = p.MagnetTime;
+                break;
+            case ItemKind.Ink:
+                StatusOnFront(car, HitKind.Ink, p.InkTime);
+                break;
+            case ItemKind.Shrink:
+                StatusOnFront(car, HitKind.Shrink, p.ShrinkTime);
+                break;
         }
 
         s.Events |= CarEvents.ItemUsed;
         s.ShiftItems();
     }
 
+    /// <summary>
+    /// The car an attack from <paramref name="car"/> goes for: the leader, or the second car if
+    /// <paramref name="car"/> leads. Cars that have finished are left alone. Null if there is nobody.
+    /// </summary>
+    public RaceCar? FrontTarget(RaceCar car)
+    {
+        RaceCar? best = null;
+        foreach (RaceCar other in _cars)
+        {
+            if (other == car || other.Finished) continue;
+            if (best == null || other.Laps.RaceDistance > best.Laps.RaceDistance) best = other;
+        }
+
+        return best;
+    }
+
+    /// <summary>Ink or a shrink ray on the car in front. A car simulated elsewhere gets it via the network, like a knock.</summary>
+    private void StatusOnFront(RaceCar car, HitKind kind, float time)
+    {
+        if (FrontTarget(car) is not { } target) return;
+        HitEffect effect = HitEffect.Status(car.Id, target.Id, kind, time);
+        if (target.Simulated) effect.ApplyTo(ref target.State);
+        else _outgoing.Add(effect);
+    }
+
+    /// <summary>The nearest car ahead on the road within the magnet's reach, or null.</summary>
+    private RaceCar? MagnetTarget(RaceCar car)
+    {
+        RaceCar? best = null;
+        float bestAhead = float.MaxValue;
+        foreach (RaceCar other in _cars)
+        {
+            if (other == car || other.State.Falling) continue;
+            float ahead = TrackFeatures.Delta(Track, car.State.TrackDistance, other.State.TrackDistance);
+            if (ahead < 1.5f || ahead > car.Params.MagnetRange || ahead >= bestAhead) continue;
+            best = other;
+            bestAhead = ahead;
+        }
+
+        return best;
+    }
+
+    /// <summary>The magnet tugs the car towards its target: turns its velocity that way and adds a little speed.</summary>
+    private static void PullTowards(RaceCar car, RaceCar target)
+    {
+        ref CarState s = ref car.State;
+        if (s.SpinTime > 0f || s.Airborne) return;
+        Vector2 to = target.State.Position - s.Position;
+        float distance = to.Length();
+        if (distance < 0.5f) return;
+        s.Velocity += to / distance * car.Params.MagnetPull * TickDelta;
+    }
+
+    /// <summary>Toots the horn on a press. Only for show and sound.</summary>
+    private static void Horn(RaceCar car)
+    {
+        bool pressed = car.Input.Horn && !car.HornWasDown;
+        car.HornWasDown = car.Input.Horn;
+        if (!pressed) return;
+        car.State.HornTime = 0.45f;
+        car.State.Events |= CarEvents.Honked;
+    }
+
     private void Drop(RaceCar car, DropKind kind, float radius, float lifetime)
     {
-        float back = car.Params.Radius + radius * 0.7f + (kind == DropKind.FakeBox ? 0.8f : 0f);
+        float back = car.Params.Radius + radius * 0.7f + (kind is DropKind.FakeBox or DropKind.Castle ? 0.8f : 0f);
         AddOwnDrop(car, kind, car.State.Position - car.State.Forward * back, radius, lifetime);
     }
 
     private void AddOwnDrop(RaceCar car, DropKind kind, Vector2 position, float radius, float lifetime)
     {
         int id = (car.Id << 16) | (++car.DropCount & 0xFFFF);
-        var patch = new MarblePatch(id, car.Id, position, radius, Clock + lifetime, Clock + 1.5f, kind);
+        var patch = new MarblePatch(id, car.Id, position, radius, Clock + lifetime, Clock + 1.5f, kind, car.State.Ground);
         _patches.Add(patch);
         _newDrops.Add(patch);
     }
@@ -621,6 +738,7 @@ public sealed class World
             {
                 if (car.Id == ball.OwnerId && Clock - ball.ThrownAt < 0.6f) continue;
                 if (car.State.Height > 1.2f || car.State.Falling) continue;
+                if (MathF.Abs(car.State.Ground - Track.Features.RoadHeightAt(Track, ball.Distance)) > 1.5f) continue;
                 float reach = RollingBall.Radius + car.Params.Radius;
                 if (Vector2.DistanceSquared(car.State.Position, at) > reach * reach) continue;
 
@@ -667,7 +785,7 @@ public sealed class World
             Vector2 right = s.Right;
             foreach (RaceCar other in _cars)
             {
-                if (other == car || other.State.Airborne || other.State.Falling) continue;
+                if (other == car || other.State.Airborne || other.State.Falling || MathF.Abs(other.State.Ground - s.Ground) > 1.5f) continue;
                 Vector2 d = other.State.Position - s.Position;
                 float along = Vector2.Dot(d, forward);
                 if (along < 2.5f || along > p.SlipstreamRange) continue;
@@ -700,9 +818,10 @@ public sealed class World
             {
                 if (_boxReadyAt[r][i] > Clock) continue;
                 Vector2 box = TrackFeatures.BoxPosition(Track, rows[r], i);
+                float boxGround = Track.Features.RoadHeightAt(Track, rows[r].Distance);
                 foreach (RaceCar car in _cars)
                 {
-                    if (car.State.Height > 1.5f || car.State.Falling) continue;
+                    if (car.State.Height > 1.5f || car.State.Falling || MathF.Abs(car.State.Ground - boxGround) > 1.5f) continue;
                     float reach = car.Params.Radius + TrackFeatures.ItemBoxRadius;
                     if (Vector2.DistanceSquared(car.State.Position, box) > reach * reach) continue;
 
@@ -727,11 +846,37 @@ public sealed class World
                         bool farBehind = car.Params.CatchUpMaxBonus > 0f && car.State.CatchUp >= car.Params.CatchUpMaxBonus * car.Params.TurboGuaranteeShare;
                         bool jokerAllowed = car.JokerAllowed && !car.State.Carries(ItemKind.Joker);
                         ItemKind item = ItemRoll.Pick(PlaceOf(car), _cars.Count, _rng.NextSingle(), _rng.NextSingle(), jokerAllowed);
+                        if (item == ItemKind.FakeBox && Track.Theme == TrackTheme.Sandbox) item = ItemKind.SandBucket;
                         car.State.AddItem(farBehind && item != ItemKind.Joker ? ItemKind.Turbo : item);
                     }
 
                     break;
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sand castles on the track: a car driving through one smashes it (every game sees it crumble, like a gift box),
+    /// but only a car simulated here is slowed by it. It stands again after a while.
+    /// </summary>
+    private void Castles()
+    {
+        List<SandCastle> castles = Track.Features.Castles;
+        for (int i = 0; i < castles.Count; i++)
+        {
+            if (_castleReadyAt[i] > Clock) continue;
+            Vector2 at = TrackFeatures.CastlePosition(Track, castles[i]);
+            float ground = Track.Features.RoadHeightAt(Track, castles[i].Distance);
+            foreach (RaceCar car in _cars)
+            {
+                if (car.State.Height > 1.5f || car.State.Falling || MathF.Abs(car.State.Ground - ground) > 1.5f) continue;
+                float reach = car.Params.Radius + SandCastle.Radius;
+                if (Vector2.DistanceSquared(car.State.Position, at) > reach * reach) continue;
+                _castleReadyAt[i] = Clock + car.Params.CastleRebuild;
+                if (car.Simulated) TrackHazards.HitSandCastle(ref car.State, car.Params);
+                else car.State.Events |= CarEvents.CastleSmashed;
+                break;
             }
         }
     }
@@ -749,12 +894,12 @@ public sealed class World
         for (int i = _patches.Count - 1; i >= 0; i--)
         {
             MarblePatch patch = _patches[i];
-            bool box = patch.Kind == DropKind.FakeBox;
+            bool box = patch.Kind is DropKind.FakeBox or DropKind.Castle;
             foreach (RaceCar car in _cars)
             {
                 var key = (patch.Id, car.Id);
                 float reach = patch.Radius + car.Params.Radius * (box ? 1f : 0.4f);
-                bool inside = car.State.Height < (box ? 1.5f : 0.4f) && !car.State.Falling && Vector2.DistanceSquared(car.State.Position, patch.Position) < reach * reach;
+                bool inside = car.State.Height < (box ? 1.5f : 0.4f) && !car.State.Falling && MathF.Abs(car.State.Ground - patch.Level) < 1.5f && Vector2.DistanceSquared(car.State.Position, patch.Position) < reach * reach;
                 if (!inside)
                 {
                     _inPatch.Remove(key);
@@ -766,7 +911,11 @@ public sealed class World
                 if (box)
                 {
                     _patches.RemoveAt(i);
-                    if (car.Simulated)
+                    if (car.Simulated && patch.Kind == DropKind.Castle)
+                    {
+                        TrackHazards.HitSandCastle(ref car.State, car.Params);
+                    }
+                    else if (car.Simulated)
                     {
                         bool wasBoxSpinning = car.State.SpinTime > 0f;
                         TrackHazards.HitFakeBox(ref car.State, car.Params);

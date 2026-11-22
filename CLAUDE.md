@@ -16,13 +16,37 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
 - `src/CrashCade.Sim` — pure C# simulation, **no Godot types** (uses `System.Numerics`). Car physics, track,
   collisions, laps, autopilot, `World` (fixed 60 Hz tick), `Race` (Classic Race rules).
   Tracks: a `Track` is control points + width + `TrackFeatures`, named by a `TrackCode` (`TrackCode.cs`): theme
-  letter + version + 30-bit seed, written `K1-7KQ2MX`. Version 0 = a hand-made classic from `TrackLayouts` (seed =
+  letter (L/K/B/S) + version + 30-bit seed, written `K2-7KQ2MX`. Version 0 = a hand-made classic from `TrackLayouts` (seed =
   `TrackId`: Toybox = "Lekerommet", Kitchen = "Kjøkkenet"; only append), version ≥ 1 = `TrackGenerator`.
-  `TrackTheme` (Playroom/Kitchen, only append) decides scenery and which features the generator uses.
+  `TrackTheme` (Playroom/Kitchen/Bathroom/Sandbox, only append) decides scenery and which features the generator uses;
+  Bathroom ("Badet") is generator-only: a bridge over bath water, `SurfaceKind.Soap` (slides like butter, a bit
+  longer) in corners and after the ramp, the ball drawn as a duck family, a `Drain` at a corner apex (pulls cars in and
+  round, spins them over the middle; bots steer round it) and a `Shower` over a straight that runs on a schedule
+  (`Hazards.Shower`, its own seeded stream; wet road slows and slides). `--shower-on` draws it running all the time
+  (`--digger-on` likewise loops the sandbox digger; both are looks only). New theme features go inside the
+  theme's own branch in `FeaturePlacer` so the other themes' `TrackRandom` draw order (and saved codes) stays.
+  Sandbox ("Sandkassa", generator v2 only) always crosses itself, plus a `Tunnel` (60–80 m, round walls:
+  `TrackCollision` pushes the car back from the last `Tunnel.CurveWidth` m and sets `CarState.WallRide`, never a slam;
+  the camera drops behind the car, `Main.TunnelBlend`), 2–4 `SandCastle`s (crumble, stand again after
+  `CastleRebuild`; per game like gift boxes), a `WaterChannel` with a `Ramp` before it (splash on the ground, jump it),
+  a `DiggerSpot` (`Hazards.Digger` schedule, own stream; its heap is deep sand on one half), and the `SandBucket` gift
+  instead of the fake gift (drops a `DropKind.Castle`).
+  **Crossings (generator v2):** `TrackGenerator.Version` = 2; v1 output is frozen (every change is behind
+  `version >= 2`) and `TrackCatalog.Create` builds a code with its own version. 35 % of v2 tracks (all sandbox ones)
+  cross themselves once, 720–860 m: a figure-8 (`FigureEight`: two squircle lobes, arms crossing at 60–90°) or a
+  loop with a loop inside (`Curl`: a limaçon with its inner loop blown up 2.1–2.4×, about a third of them); the crossing
+  (`TrackAnalysis.Crossings`) becomes an `Overpass` on the straighter pass (`RoadHeightAt`, 4.5 m, 24 m ramps),
+  nothing else within ±40 m of it on either pass, start ≥ 85 m away (`CrossingStart`). `CarState.Ground` = road height
+  under the car (set in `World.Step`, also for remote cars, not sent); `Height` stays height above the road. Anything
+  that compares two things in 2D also compares level (`CarState.Level`, `MarblePatch.Level`). Hintless
+  `Track.Query` can land on the wrong pass: use the car's hint (`ResetToTrack`, grid via `Track.GridDistance`) or
+  `Track.ControlPointDistance`. `TrackBuilder` raises road and rails, opens the deck over the lower road; the minimap draws the upper pass
+  on top and tunnels darker.
   `TrackCatalog.Create(code)` builds either kind. `TrackSelection` is the host's choice: `Fixed` (classic or code) or
   `Random` (a new track of the theme every race; `Next` is the coming one, shown in the lobby). Menu choices: the two
-  classics, random playroom/kitchen, or a typed code; saved codes live in `ClientSettings.SavedTracks` ("★ Lagre" on
-  the results screen). `--track toybox|kitchen|random-playroom|random-kitchen|CODE` overrides (`TrackSelection.Parse`).
+  classics, random playroom/kitchen/bathroom/sandbox, or a typed code (`ClientSettings.Track` 5 = random bathroom and 6 = random sandbox were
+  appended; `MainMenu.TrackMenuOrder` lists it before the code); saved codes live in `ClientSettings.SavedTracks` ("★ Lagre" on
+  the results screen). `--track toybox|kitchen|random-playroom|random-kitchen|random-bathroom|random-sandbox|CODE` overrides (`TrackSelection.Parse`).
   `TrackGenerator` (deterministic `TrackRandom`, never `System.Random`): star-shaped loop of 10–16 points with
   wobble and dents → scale to 620–740 m → `Relax` eases too-tight bends → start inserted mid longest straight →
   `FeaturePlacer` puts features by rules from the classics (rows at 28 m and ~half way, exit pads on the inside line,
@@ -54,6 +78,13 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   boosts stack up to three charges' worth. Boost pads and the turbo gift still boost at once. Bots fire on straights.
   Gifts queue the same way: `CarState.Item` (next used) + `Item2`/`Item3`, max `CarState.MaxItems` = 3, oldest first;
   one gift per box row per pass (`RaceCar.LastGiftRow`); a full store raises `CarEvents.ItemStoreFull`.
+  Gifts against the front (rolled mostly at the back): `Magnet` (`CarState.MagnetTime`: pulled towards the nearest
+  car ahead, a bit faster), `Ink` and `Shrink` hit `World.FrontTarget` (the leader, or 2nd if you lead). Ink and
+  shrink travel as a `HitEffect` with `HitKind.Ink/Shrink` + `StatusTime` (like knocks: applied locally if the
+  target is simulated here, else `OutgoingHits` → host → victim); a soap bubble takes them. Shrunk = slower
+  (`ShrinkSpeed`) and light in `CarCollision.Mass` (`ShrinkMass`); ink covers the HUD and makes bots wander.
+  Horn: `CarInput.Horn` (H / D-pad up) sets `CarState.HornTime`; works on the grid and after the finish too. Each
+  hat has its own horn (`game/scripts/Horns.cs` → `Synth.CarHorn`) and comic word; bots toot at the car ahead now and then.
   Catch-up level (`CatchUpPresets`: Off/Low/Normal/High; `Off` was appended, so the menu lists `MenuOrder`; the HUD shows
   tailwind/headwind and the guaranteed turbo — tailwind for cars behind incl. a small floor, headwind for a
   leader far ahead of cars that can catch up, guaranteed turbo when far behind) is also a main-menu choice; it is
@@ -83,9 +114,12 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
 - World: `Playroom` ("Lekerommet": wooden floor shader, rug, toys, spectators, bunting, start gantry with lights,
   podium; `PlayroomKitchen.cs` swaps in the tiled floor and giant food for the Kitchen, Main rebuilds it when the
   track changes and `Playroom.PodiumCenter` follows; classics keep their hand-placed podium, rug and second
-  spectator group, generated tracks get them from `TrackAnalysis`; toys are seeded by the track code), `TrackBuilder` (road mat + toy-block rails, none over a bridge),
+  spectator group, generated tracks get them from `TrackAnalysis`; toys are seeded by the track code;
+  `PlayroomBathroom.cs`: small white/aqua tiles, bath mat, bathtub, toiletries, rubber-duck spectators), `TrackBuilder` (road mat + toy-block rails, none over a bridge),
   `TrackProps` (boost pads, narrowing blocks, book ramp, gift boxes, rail crossing + train, beach ball, marbles;
-  `TrackPropsKitchen.cs`: ruler bridge over spaghetti, butter, syrup, cutting board, sugar cubes, orange — animated from `IRaceSession.World`), `CarVisual` (car with a face, squash/stretch, impact
+  `TrackPropsSandbox.cs`: tunnel hill and tube, castles, channel, digger and heap, sand ramp; `PlayroomSandbox.cs`: sand floor, wooden frame, buckets, spades, trucks; `TrackPropsKitchen.cs`: ruler bridge over spaghetti, butter, syrup, cutting board, sugar cubes, orange; `TrackPropsBathroom.cs`:
+  toothbrush bridge over a bathtub, soap suds, sponge ramp, soap bars, a duck family on the ball's path — animated
+  from `IRaceSession.World`), `CarVisual` (car with a face, squash/stretch, impact
   detection from velocity changes), `Effects` (comic shouts, sparks, confetti, `SkidMarks`, `SpeedLines`),
   `Showcase` (menu/lobby cars on the podium).
 - Audio: `Synth` generates every sound effect in code; the music is the user's own theme song
@@ -97,6 +131,25 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   printing to the console every second caused the very stutter it measured), and `--no-fx/--no-skids/
   --no-outline/--no-shadows/--no-audio/--no-vsync` to isolate costs. F3 in game shows FPS and the slowest frame.
 - Don't run test instances while the user is playing: they compete for the machine and look like lag.
+- Race camera (`ClientSettings.Camera` → `CameraView`: Above (default), Behind, Driver; settings → Skjerm, and
+  `GameInput.CycleCamera` = C / R3 in a race, saved): `FollowCamera.Follow`. Behind follows the direction of travel
+  (a spin doesn't whirl it) and goes low in tunnels and under overpasses (`Main.UnderpassBlend`); Driver hides the
+  own car. Closer views shrink comic words (`Effects.WordScale`) and name labels (`CarVisual.LabelScale`).
+  `--camera above|behind|driver` picks one for a test run.
+- Beyond the play area (`PlayroomRoom.cs`, for the low cameras): indoor themes stand in a room `RoomMargin` (175 m)
+  past the track's bounds, ~×30 real size (walls with a world-space pattern shader, skirting, ceiling, window,
+  door, furniture per theme: bed/bookshelf/sofa, counter/stove/fridge/table, basin/mirror/toilet/towel); the
+  sandbox is a garden (lawn, picket fence as multimeshes, trees, house, clouds, procedural sky; the sand floor
+  only fills the frame). None of it casts shadows. `Playroom.ApplyAtmosphere` sets depth fog per theme from 150 m
+  (the view from above never reaches it) and the ink outline fades far away.
+- Graphics quality (`ClientSettings.Graphics`, settings → Skjerm; `Main.ApplyGraphics`): Low = no outline pass, no
+  shadows, no glow, 3D at 75 % with FSR, `Effects.Reduced` (a third of the particles), no skid marks; Medium =
+  2048 shadow atlas, 60 m shadows; High = everything. The `--no-*` flags still switch things off on top.
+- Crash log (`CrashLog`, installed first in `Main._Ready`): a Godot `Logger` + unhandled-exception hooks write
+  errors (with game version, hardware and the last output lines) to `user://crash-logs/crash-*.txt`, one file per
+  session that had errors, newest 20 kept; settings → Generelt → "Feillogger" opens the folder.
+- Game state flags that other players must see (horn, ink, shrink, magnet, bubble…) are picked up from the car
+  states in `Main.ReactToCarFlags`, not from `CarEvents`: remote cars have no events, only the flags in the snapshot.
 - HUD (`Hud`): bottom centre is the driving cluster: three gift slots (left, next one gold-rimmed) and three boost
   slots (right) with their keys, the speed, the boost meter, and the drift meter while drifting. New gifts and boosts
   are announced mid-screen below the car (stacked, newest on top, at most three); key hints run along the top.
@@ -142,7 +195,10 @@ Friends play remotely, and the game must not depend on servers the author runs.
 - MVP netcode: each client is authoritative for its own car; the host owns the `Race` (phases, laps, results, later power-ups).
   Remote cars are interpolated ~100 ms behind. Sends are 60 Hz; the render clock is corrected gently
   (see `RaceClient.AdvanceRenderClock`) — aggressive correction caused visible stutter.
-- Bump `Protocol.Version` whenever a message layout changes (now 11).
+- Bump `Protocol.Version` whenever a message layout changes (now 13).
+- Compact wire format: a car state is 21 bytes of fixed point (`Codec.WriteCarState`: position 1/32 m in int16, so
+  coordinates must stay within ±1024 m; timers in 25 ms bytes; a second flags byte for horn/magnet/ink/shrink). Snapshots
+  carry finish times, stats and scores only when they changed or every 20 ticks (`RaceServer.BroadcastSnapshot`).
 - The host sends the whole track in `RaceStart` (`WriteTrack`: code, width, control points, every feature), not just
   its code, so players never depend on having the same generator version; `Lobby` carries the `TrackSelection`.
 - Train and ball need no messages: every game computes them from `World.HazardTime` (the host's race clock) and
@@ -169,7 +225,11 @@ Friends play remotely, and the game must not depend on servers the author runs.
 0. Driving sandbox with live tuning — done
 1. Race flow (`Sim/Race.cs`): countdown, laps, finish, grace period, results, rematch, bots — done
 2. Online via LiteNetLib: host / join by IP, lobby with names + ready, rematch, UPnP — done
-3. Steam transport: lobby, friend invite, room code, Windows export — done; first playtest with friends ← **now**
+3. Steam transport: lobby, friend invite, room code, Windows export — done
 4. Gameplay depth: catch-up, slipstream, boost pads, narrowing, ramp, train crossing, rolling ball, gift boxes
-   with marbles/spring/turbo — first version done; tune after playtest
-5. Playtest: "is it fun for four people for ten minutes?" Don't expand scope before that is shown.
+   with marbles/spring/turbo — first version done
+5. Playtest: "is it fun for four people for ten minutes?" — confirmed by beta testers (Nov 2026)
+6. Expansion (0.9.0): horn, new gifts (magnet, ink, shrink ray), Bathroom theme, smaller snapshots,
+   graphics quality setting, crash log
+7. Crossing tracks and the sandbox (0.10.0): generator v2 figure-8s and loops-in-loops with overpasses, tunnel,
+   sand castles, digger, water channel, sand bucket; camera from behind and from the driver's seat ← **now**: playtest these

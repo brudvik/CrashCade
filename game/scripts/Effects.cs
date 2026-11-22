@@ -41,6 +41,12 @@ public partial class Effects : Node3D
     /// <summary>A comic shout that pops up where something hit, bigger for harder hits.</summary>
     public static bool Disabled;
 
+    /// <summary>Comic words are sized for the view from high above; closer cameras make them smaller.</summary>
+    public static float WordScale = 1f;
+
+    /// <summary>Low graphics quality: bursts use a third of the particles.</summary>
+    public static bool Reduced;
+
     public void Shout(Vector3 position, float strength, HitKind kind = HitKind.None)
     {
         if (Disabled) return;
@@ -55,6 +61,7 @@ public partial class Effects : Node3D
     public void Word(Vector3 position, string text, Color color, float size = 1.1f)
     {
         if (Disabled) return;
+        size *= WordScale;
         var label = new Label3D
         {
             Text = text,
@@ -160,7 +167,7 @@ public partial class Effects : Node3D
         {
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Position = position,
-            Amount = amount,
+            Amount = Reduced ? Math.Max(4, amount / 3) : amount,
             Lifetime = lifetime,
             OneShot = true,
             Explosiveness = 1f,
@@ -257,7 +264,7 @@ public partial class SkidMarks : MeshInstance3D
 
     private void Add(object car, int wheel, Vector3 position, bool skidding)
     {
-        position.Y = 0.07f;
+        position.Y += 0.07f;
         if (!skidding)
         {
             _last.Remove((car, wheel));

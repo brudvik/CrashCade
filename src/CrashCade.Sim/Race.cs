@@ -133,8 +133,10 @@ public sealed class Race : IRaceView
     {
         foreach (RaceCar car in World.Cars)
         {
-            if (Phase == RacePhase.Countdown) car.Input = default;
-            else if (car.Finished) car.Input = AutoPilot.Drive(car, World, cruise: true);
+            // The horn works on the grid too, and after the finish.
+            bool horn = car.Input.Horn;
+            if (Phase == RacePhase.Countdown) car.Input = new CarInput(0f, 0f, 0f, false, false, Horn: horn);
+            else if (car.Finished) car.Input = AutoPilot.Drive(car, World, cruise: true) with { Horn = horn };
         }
 
         World.HazardTime = Phase == RacePhase.Racing ? RaceTime : -1f;

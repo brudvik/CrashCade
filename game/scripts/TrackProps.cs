@@ -58,13 +58,18 @@ public partial class TrackProps : Node3D
         _lampOn = Toon.Glow(new Color(1f, 0.15f, 0.1f), 4f);
 
         bool kitchen = track.Theme == TrackTheme.Kitchen;
-        _blockColors = kitchen ? SugarColors : BlockColors;
+        bool bathroom = track.Theme == TrackTheme.Bathroom;
+        _blockColors = kitchen ? SugarColors : bathroom ? SoapBlockColors : BlockColors;
         TrackFeatures features = track.Features;
         foreach (BoostPad pad in features.BoostPads) AddChild(BoostPadMesh(pad));
         foreach (Narrowing narrowing in features.Narrowings) AddChild(Blocks(narrowing));
-        foreach (Ramp ramp in features.Ramps) AddChild(kitchen ? CuttingBoard(ramp) : Book(ramp));
-        foreach (Bridge bridge in features.Bridges) AddChild(SpaghettiBridge(bridge));
+        bool sandbox = track.Theme == TrackTheme.Sandbox;
+        foreach (Ramp ramp in features.Ramps) AddChild(kitchen ? CuttingBoard(ramp) : bathroom ? Sponge(ramp) : sandbox ? SandRamp(ramp) : Book(ramp));
+        foreach (Bridge bridge in features.Bridges) AddChild(bathroom ? ToothbrushBridge(bridge) : SpaghettiBridge(bridge));
         foreach (SurfacePatch patch in features.Surfaces) AddChild(Smear(patch));
+        foreach (Drain drain in features.Drains) AddChild(DrainMesh(drain));
+        foreach (Shower shower in features.Showers) AddChild(ShowerRigMesh(shower));
+        BuildSandbox(features);
         for (int r = 0; r < features.ItemBoxRows.Count; r++)
         {
             for (int i = 0; i < features.ItemBoxRows[r].Laterals.Length; i++) AddGiftBox(r, i);
@@ -82,6 +87,12 @@ public partial class TrackProps : Node3D
         };
         AddChild(_ball);
         _egg = kitchen;
+        if (bathroom)
+        {
+            // In the bathroom the big ball is a mother duck with her ducklings waddling across the road.
+            _ducks = DuckFamily();
+            AddChild(_ducks);
+        }
 
         _ballWarning = new Label3D
         {
@@ -120,6 +131,8 @@ public partial class TrackProps : Node3D
         UpdateBall(world, hazardTime);
         UpdateMarbles(world);
         UpdateBalls(world, alpha);
+        UpdateBathroom(world, hazardTime, delta);
+        UpdateSandbox(world, hazardTime, delta);
     }
 
     // ---------------------------------------------------------------- building
@@ -407,8 +420,12 @@ public partial class TrackProps : Node3D
     {
         BallState? ball = time >= 0f && world != null ? world.Hazards.Ball(time) : null;
         if (ball is { } cracked && world!.IsCracked(cracked)) ball = null;
-        _ball.Visible = ball.HasValue;
-        if (ball is { } b)
+        _ball.Visible = ball.HasValue && _ducks == null;
+        if (_ducks != null)
+        {
+            UpdateDucks(ball);
+        }
+        else if (ball is { } b)
         {
             _ball.Position = b.Position.ToGodot(b.Radius);
             var direction = b.Velocity.ToGodot().Normalized();
@@ -455,8 +472,11 @@ public partial class TrackProps : Node3D
                     DropKind.Butter => ButterLump(patch),
                     DropKind.Yolk => Yolk(patch),
                     DropKind.FakeBox => FakeBox(patch),
+                    DropKind.Castle => BucketCastle(patch),
                     _ => MarbleCluster(patch),
                 };
+                // On the road it was dropped on: an overpass is above the floor.
+                node.Position += new Vector3(0, patch.Level, 0);
                 AddChild(node);
                 _marbles[patch.Id] = node;
             }

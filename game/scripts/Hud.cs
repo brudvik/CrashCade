@@ -143,6 +143,9 @@ public partial class Hud : CanvasLayer
         _pendingTrophies.Clear();
     }
 
+    /// <summary>The race camera was changed: its name mid-screen for a moment.</summary>
+    public void CameraChanged(string name) => Notice(Loc.F("KAMERA: {0}", Loc.T(name).ToUpperInvariant()), Colors.White);
+
     /// <summary>A lap better than the player's earlier best on this track.</summary>
     public void NewRecord(float lap, float previous) =>
         Notice(Loc.F("BANEREKORD! {0}", FormatTime(lap)), new Color(0.55f, 1f, 0.6f));
@@ -194,6 +197,7 @@ public partial class Hud : CanvasLayer
         UpdateDriftMeter(player);
         UpdateBoosts(player);
         UpdateItemSlot(player);
+        UpdateInk(player);
         UpdateResults(race, player, session);
         _minimap.UpdateDots(session, player);
     }
@@ -371,11 +375,19 @@ public partial class Hud : CanvasLayer
         ItemKind.Butter => "SMØRKLATT",
         ItemKind.Bouncer => "GUMMIBALL",
         ItemKind.FakeBox => "FALSK GAVE",
+        ItemKind.Magnet => "MAGNET",
+        ItemKind.Ink => "BLEKKSPRUT",
+        ItemKind.Shrink => "KRYMPESTRÅLE",
+        ItemKind.SandBucket => "SANDBØTTE",
         _ => "",
     });
 
     private static string GiftShortName(ItemKind item) => Loc.T(item switch
     {
+        ItemKind.Magnet => "MAGNET",
+        ItemKind.Ink => "BLEKK",
+        ItemKind.Shrink => "KRYMP",
+        ItemKind.SandBucket => "BØTTE",
         ItemKind.Marbles => "KULER",
         ItemKind.Spring => "FJÆR",
         ItemKind.Turbo => "TURBO",
@@ -396,8 +408,105 @@ public partial class Hud : CanvasLayer
         ItemKind.Butter => new Color(0.95f, 0.8f, 0.25f),
         ItemKind.Bouncer => new Color(1f, 0.3f, 0.4f),
         ItemKind.FakeBox => new Color(0.95f, 0.45f, 0.7f),
+        ItemKind.Magnet => new Color(0.85f, 0.2f, 0.25f),
+        ItemKind.Ink => new Color(0.25f, 0.2f, 0.45f),
+        ItemKind.Shrink => new Color(0.3f, 0.9f, 0.6f),
+        ItemKind.SandBucket => new Color(0.95f, 0.7f, 0.35f),
         _ => new Color(1f, 0.58f, 0.15f),
     };
+
+    private CanvasGroup? _ink;
+    private float _inkShown;
+
+    /// <summary>
+    /// Ink on the windscreen: big dark blots over the middle of the screen that slowly run and fade. Built when
+    /// the ink lands (new blots each time), faded out over the last second.
+    /// </summary>
+    private void UpdateInk(RaceCar player)
+    {
+        float ink = player.State.InkTime;
+        if (ink > 0f && (_ink == null || ink > _inkShown + 0.5f))
+        {
+            _ink?.QueueFree();
+            _ink = BuildInk();
+            AddChild(_ink);
+            MoveChild(_ink, 0);
+            Vector2 middle = GetViewport().GetVisibleRect().Size / 2f;
+            _ink.Position = middle * -0.15f;
+            _ink.Scale = Vector2.One * 1.15f;
+            Tween splash = _ink.CreateTween().SetParallel();
+            splash.TweenProperty(_ink, "scale", Vector2.One, 0.35f).SetTrans(Tween.TransitionType.Elastic).SetEase(Tween.EaseType.Out);
+            splash.TweenProperty(_ink, "position", Vector2.Zero, 0.35f).SetTrans(Tween.TransitionType.Elastic).SetEase(Tween.EaseType.Out);
+        }
+
+        _inkShown = ink;
+        if (_ink == null) return;
+        if (ink <= 0f)
+        {
+            _ink.QueueFree();
+            _ink = null;
+            return;
+        }
+
+        _ink.Modulate = new Color(1, 1, 1, Mathf.Clamp(ink, 0f, 1f) * 0.92f);
+        // The blots run slowly down the glass.
+        foreach (Node child in _ink.GetChildren())
+        {
+            if (child is Node2D blot) blot.Position += new Vector2(0, (float)GetProcessDeltaTime() * 6f);
+        }
+    }
+
+    private CanvasGroup BuildInk()
+    {
+        // A canvas group fades the blots as one picture, so overlaps don't show darker.
+        var root = new CanvasGroup();
+        Vector2 size = GetViewport().GetVisibleRect().Size;
+        var rng = new Random();
+        var ink = new Color(0.06f, 0.04f, 0.14f);
+        for (int i = 0; i < 7; i++)
+        {
+            float radius = size.Y * (0.12f + rng.NextSingle() * 0.12f);
+            var center = new Vector2(size.X * (0.2f + rng.NextSingle() * 0.6f), size.Y * (0.15f + rng.NextSingle() * 0.55f));
+            root.AddChild(new InkBlot(radius, ink, rng.Next()) { Position = center });
+        }
+
+        return root;
+    }
+
+    /// <summary>One splat: a lumpy disc with a few drops around it and a shine, drawn in code.</summary>
+    private sealed partial class InkBlot(float radius, Color color, int seed) : Node2D
+    {
+        public InkBlot() : this(10f, Colors.Black, 0)
+        {
+        }
+
+        public override void _Draw()
+        {
+            var rng = new Random(seed);
+            var points = new Vector2[28];
+            for (int i = 0; i < points.Length; i++)
+            {
+                float a = Mathf.Tau * i / points.Length;
+                float r = radius * (0.8f + rng.NextSingle() * 0.35f);
+                points[i] = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r;
+            }
+
+            DrawColoredPolygon(points, color);
+            for (int i = 0; i < 6; i++)
+            {
+                float a = rng.NextSingle() * Mathf.Tau;
+                float d = radius * (1.05f + rng.NextSingle() * 0.45f);
+                DrawCircle(new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * d, radius * (0.06f + rng.NextSingle() * 0.12f), color);
+            }
+
+            // A drip running down.
+            float x = (rng.NextSingle() - 0.5f) * radius;
+            float length = radius * (1.1f + rng.NextSingle() * 0.4f);
+            DrawColoredPolygon([new Vector2(x - radius * 0.16f, radius * 0.5f), new Vector2(x + radius * 0.16f, radius * 0.5f), new Vector2(x + radius * 0.06f, length), new Vector2(x - radius * 0.06f, length)], color);
+            DrawCircle(new Vector2(x, length), radius * 0.1f, color);
+            DrawCircle(new Vector2(-radius * 0.35f, -radius * 0.35f), radius * 0.12f, new Color(1, 1, 1, 0.25f));
+        }
+    }
 
     /// <summary>The three gift slots (the next one used on the left, with a gold rim) and a notice for each new gift.</summary>
     private void UpdateGifts(RaceCar player)
@@ -856,7 +965,7 @@ public partial class Hud : CanvasLayer
     {
         _keysVersion = GameInput.Version;
         _help.Text = Loc.F(
-            "{0} gass   {1} brems   {2}/{3} styr   {4} drift   {7} boost   {5} gave   {6} tilbake på banen   Esc pause\nHåndkontroller: RT gass · LT brems · stikke styr · RB drift · LB boost · X gave · Start pause",
+            "{0} gass   {1} brems   {2}/{3} styr   {4} drift   {7} boost   {5} gave   {8} horn   {9} kamera   {6} tilbake på banen   Esc pause\nHåndkontroller: RT gass · LT brems · stikke styr · RB drift · LB boost · X gave · ↑ horn · R3 kamera · Start pause",
             GameInput.Describe(GameInput.Accelerate),
             GameInput.Describe(GameInput.Brake),
             GameInput.Describe(GameInput.SteerLeft),
@@ -864,7 +973,9 @@ public partial class Hud : CanvasLayer
             GameInput.Describe(GameInput.Drift),
             GameInput.Describe(GameInput.UseItem),
             GameInput.Describe(GameInput.ResetCar),
-            GameInput.Describe(GameInput.Boost));
+            GameInput.Describe(GameInput.Boost),
+            GameInput.Describe(GameInput.Horn),
+            GameInput.Describe(GameInput.CycleCamera));
         _boostKey.Text = Loc.F("BOOST  ·  {0} / LB", GameInput.Describe(GameInput.Boost).Replace("/", " / "));
         _giftKey.Text = Loc.F("GAVER  ·  {0} / X", GameInput.Describe(GameInput.UseItem).Replace("/", " / "));
     }
@@ -902,6 +1013,8 @@ public partial class Minimap : Control
     private Vector2[] _points = [];
     private Vector2 _start;
     private Track? _track;
+    private readonly List<Vector2[]> _upper = [];
+    private readonly List<Vector2[]> _tunnels = [];
     private Func<System.Numerics.Vector2, Vector2> _map = _ => Vector2.Zero;
     private readonly List<(Vector2 Position, Color Color, bool Local)> _dots = [];
 
@@ -928,6 +1041,20 @@ public partial class Minimap : Control
         mapped[^1] = mapped[0];
         _points = mapped;
         _start = _map(track.SampleAt(0f).Position);
+
+        // The upper pass of each overpass is drawn again on top so the crossing reads as one road over the other;
+        // tunnels are drawn darker.
+        Vector2[] Stretch(float from, float length)
+        {
+            var line = new Vector2[Math.Max(2, (int)(length / 3f) + 1)];
+            for (int i = 0; i < line.Length; i++) line[i] = _map(track.SampleAt(from + length * i / (line.Length - 1)).Position);
+            return line;
+        }
+
+        _upper.Clear();
+        _tunnels.Clear();
+        foreach (Overpass o in track.Features.Overpasses) _upper.Add(Stretch(o.Center - o.HalfLength * 0.6f, o.HalfLength * 1.2f));
+        foreach (Tunnel t in track.Features.Tunnels) _tunnels.Add(Stretch(t.Start, t.End - t.Start));
         QueueRedraw();
     }
 
@@ -949,6 +1076,13 @@ public partial class Minimap : Control
         if (_points.Length < 2) return;
         DrawPolyline(_points, UiTheme.Ink, 11f, true);
         DrawPolyline(_points, new Color(0.95f, 0.95f, 1f), 5f, true);
+        foreach (Vector2[] tunnel in _tunnels) DrawPolyline(tunnel, new Color(0.55f, 0.42f, 0.28f), 5f, true);
+        foreach (Vector2[] upper in _upper)
+        {
+            DrawPolyline(upper, UiTheme.Ink, 11f, true);
+            DrawPolyline(upper, new Color(0.95f, 0.95f, 1f), 5f, true);
+        }
+
         DrawCircle(_start, 5f, UiTheme.Ink);
         DrawCircle(_start, 3f, UiTheme.Gold);
 

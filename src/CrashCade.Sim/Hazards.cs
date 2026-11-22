@@ -17,6 +17,47 @@ public enum TrainPhase : byte
 /// <summary>The train at one moment. <see cref="Progress"/> runs 0 → 1 over the phase.</summary>
 public readonly record struct TrainState(TrainPhase Phase, float Progress, int Direction);
 
+public enum ShowerPhase : byte
+{
+    Off,
+
+    /// <summary>Dripping: it is about to come on.</summary>
+    Dripping,
+
+    /// <summary>Running: the road under it is wet and slippery.</summary>
+    On,
+}
+
+/// <summary>The bathroom shower at one moment. <see cref="Progress"/> runs 0 → 1 over the phase.</summary>
+public readonly record struct ShowerState(ShowerPhase Phase, float Progress);
+
+public enum DiggerPhase : byte
+{
+    Away,
+
+    /// <summary>Driving in from the side of the road, beeping.</summary>
+    Arriving,
+
+    /// <summary>Tipping its bucket: the heap grows.</summary>
+    Dumping,
+
+    /// <summary>The heap lies on the road (deep sand) and the digger waits beside it.</summary>
+    Heap,
+
+    /// <summary>Smoothing the heap away and driving off.</summary>
+    Leaving,
+}
+
+/// <summary>
+/// The sandbox digger at one moment: phase, progress 0 → 1 through it, and which half of the road the heap covers
+/// (<see cref="Side"/> +1 right, -1 left).
+/// </summary>
+public readonly record struct DiggerState(DiggerPhase Phase, float Progress, int Side)
+{
+    /// <summary>The heap slows cars: while dumping (once half done), while it lies there, and until half smoothed away.</summary>
+    public bool HeapOnRoad => Phase == DiggerPhase.Heap || (Phase == DiggerPhase.Dumping && Progress > 0.5f) || (Phase == DiggerPhase.Leaving && Progress < 0.5f);
+}
+
 /// <summary>The big ball rolling across the road, if one is out.</summary>
 /// <param name="Start">When this ball set off: tells one ball from the next.</param>
 public readonly record struct BallState(Vector2 Position, Vector2 Velocity, float Radius, float RollAngle, float Start = 0f);
@@ -67,6 +108,72 @@ public sealed class Hazards
                 t += 13f + rng.NextFloat() * 10f;
             }
         }
+
+        if (track.Features.Diggers.Count > 0) PlanDigger(seed);
+
+        // Its own random stream, so the train and ball schedules of older tracks stay as they were.
+        if (track.Features.Showers.Count > 0)
+        {
+            var showerRng = new SplitMix(seed ^ 0x5EED5);
+            float t = 6f + showerRng.NextFloat() * 6f;
+            for (int i = 0; i < 150; i++)
+            {
+                _showers.Add(t);
+                t += ShowerDripTime + ShowerOnTime + 4f + showerRng.NextFloat() * 6f;
+            }
+        }
+    }
+
+    public const float DiggerArriveTime = 2.2f;
+    public const float DiggerDumpTime = 1.4f;
+    public const float DiggerHeapTime = 6f;
+    public const float DiggerLeaveTime = 1.8f;
+    private readonly List<(float Start, int Side)> _diggers = [];
+
+    private void PlanDigger(int seed)
+    {
+        var rng = new SplitMix(seed ^ 0xD1661);
+        float t = 12f + rng.NextFloat() * 8f;
+        for (int i = 0; i < 100; i++)
+        {
+            _diggers.Add((t, rng.NextFloat() < 0.5f ? -1 : 1));
+            t += DiggerArriveTime + DiggerDumpTime + DiggerHeapTime + DiggerLeaveTime + 8f + rng.NextFloat() * 10f;
+        }
+    }
+
+    public DiggerState Digger(float time)
+    {
+        foreach ((float start, int side) in _diggers)
+        {
+            if (time < start) break;
+            float into = time - start;
+            if (into < DiggerArriveTime) return new DiggerState(DiggerPhase.Arriving, into / DiggerArriveTime, side);
+            into -= DiggerArriveTime;
+            if (into < DiggerDumpTime) return new DiggerState(DiggerPhase.Dumping, into / DiggerDumpTime, side);
+            into -= DiggerDumpTime;
+            if (into < DiggerHeapTime) return new DiggerState(DiggerPhase.Heap, into / DiggerHeapTime, side);
+            into -= DiggerHeapTime;
+            if (into < DiggerLeaveTime) return new DiggerState(DiggerPhase.Leaving, into / DiggerLeaveTime, side);
+        }
+
+        return new DiggerState(DiggerPhase.Away, 0f, 1);
+    }
+
+    public const float ShowerDripTime = 1.6f;
+    public const float ShowerOnTime = 5.5f;
+    private readonly List<float> _showers = [];
+
+    public ShowerState Shower(float time)
+    {
+        foreach (float start in _showers)
+        {
+            if (time < start) break;
+            float into = time - start;
+            if (into < ShowerDripTime) return new ShowerState(ShowerPhase.Dripping, into / ShowerDripTime);
+            if (into < ShowerDripTime + ShowerOnTime) return new ShowerState(ShowerPhase.On, (into - ShowerDripTime) / ShowerOnTime);
+        }
+
+        return default;
     }
 
     public int Seed { get; }

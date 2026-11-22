@@ -133,6 +133,22 @@ public class KitchenTests
         Assert.True(car.State.Velocity.Length() < 17f, $"Speed in syrup: {car.State.Velocity.Length():F1} m/s.");
     }
 
+    [Fact]
+    public void Soap_in_the_bathroom_makes_the_car_slide()
+    {
+        Track track = TrackGenerator.Generate(TrackTheme.Bathroom, 4242);
+        SurfacePatch soap = track.Features.Surfaces.First(s => s.Kind == SurfaceKind.Soap);
+
+        var world = new World(track);
+        RaceCar car = world.AddCar(new CarParams());
+        Place(world, car, soap.Distance + 1f, soap.CenterLateral, 15f);
+        car.Input = new CarInput(1f, 0f, 0f, false, false);
+        world.Step();
+        Assert.True(car.State.SkidTime > 0.35f);
+        Assert.True((car.State.Events & CarEvents.Butter) != 0);
+        Assert.False(world.EggBreaks);
+    }
+
     [Theory]
     [InlineData(BotDifficulty.Easy)]
     [InlineData(BotDifficulty.Normal)]

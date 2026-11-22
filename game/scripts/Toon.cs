@@ -78,6 +78,9 @@ public static class Toon
         uniform float thickness = 1.6;
         uniform float depth_threshold = 0.014;
         uniform float normal_threshold = 0.55;
+        // Far away (the room, the garden) the lines fade, so the haze isn't drawn over in ink.
+        uniform float fade_begin = 160.0;
+        uniform float fade_end = 700.0;
 
         void vertex() {
             POSITION = vec4(VERTEX.xy, 1.0, 1.0);
@@ -113,7 +116,7 @@ public static class Toon
                 smoothstep(depth_threshold * 0.6, depth_threshold, depth_edge),
                 smoothstep(normal_threshold * 0.75, normal_threshold, normal_edge));
             ALBEDO = ink.rgb;
-            ALPHA = edge * ink.a;
+            ALPHA = edge * ink.a * (1.0 - 0.8 * smoothstep(fade_begin, fade_end, d));
         }
         """;
 

@@ -137,6 +137,158 @@ public static class Synth
         return chord * env * (1f + 0.08f * MathF.Sin(t * 30f));
     });
 
+    /// <summary>How many car horns there are (<see cref="CarHorn"/>).</summary>
+    public const int CarHornCount = 9;
+
+    /// <summary>
+    /// A toy car's horn. Each hat has its own: 0 beep-beep, 1 clown honk, 2 low truck horn, 3 cowboy jingle,
+    /// 4 bicycle bell, 5 duck quack, 6 royal fanfare, 7 viking lur, 8 party blower.
+    /// </summary>
+    public static float[] CarHorn(int variant)
+    {
+        switch (variant)
+        {
+            case 1:
+            {
+                // A squeezed rubber bulb: a nasal note that bends up and back down.
+                float phase = 0f;
+                return Render(0.42f, t =>
+                {
+                    float f = 330f + 140f * MathF.Sin(MathF.Min(t / 0.42f, 1f) * MathF.PI);
+                    phase += f / Rate;
+                    float nasal = Saw(phase) * 0.5f + Square(phase * 2f) * 0.18f;
+                    return nasal * 0.42f * Envelope(t, 0.02f, 0.3f, 0.42f);
+                });
+            }
+            case 2:
+                return Render(0.75f, t =>
+                    (Saw(110f * t) * 0.3f + Saw(138.6f * t) * 0.25f + Square(55f * t) * 0.12f) * Envelope(t, 0.04f, 0.6f, 0.75f));
+            case 3:
+                return Render(0.6f, t =>
+                {
+                    float[] notes = [523.25f, 659.25f, 784f];
+                    int i = Math.Min((int)(t / 0.2f), 2);
+                    float local = t - i * 0.2f;
+                    return (Square(notes[i] * t) * 0.18f + Sine(notes[i] * 2f * t) * 0.1f) * Envelope(local, 0.005f, 0.13f, 0.19f);
+                });
+            case 4:
+                return Render(0.7f, t =>
+                {
+                    float local = t < 0.22f ? t : t - 0.22f;
+                    return (Sine(2093f * t) * 0.3f + Sine(4186f * t) * 0.12f + Sine(3136f * t) * 0.1f) * MathF.Exp(-local * 9f);
+                });
+            case 5:
+            {
+                // "Kvakk!": a falling buzzy note with a nasal filter.
+                float phase = 0f, low = 0f;
+                return Render(0.3f, t =>
+                {
+                    float f = 620f - 900f * t;
+                    phase += f / Rate;
+                    low += (Saw(phase) - low) * 0.3f;
+                    return (low * 0.7f + Square(phase) * 0.12f) * 0.55f * Envelope(t, 0.01f, 0.18f, 0.3f);
+                });
+            }
+            case 6:
+                return Render(0.75f, t =>
+                {
+                    float f = t < 0.12f ? 523.25f : t < 0.24f ? 659.25f : 784f;
+                    float local = t < 0.12f ? t : t < 0.24f ? t - 0.12f : t - 0.24f;
+                    float brass = Saw(f * t) * 0.22f + Square(f * 0.5f * t) * 0.1f;
+                    return brass * Envelope(local, 0.01f, t < 0.24f ? 0.09f : 0.4f, t < 0.24f ? 0.12f : 0.51f);
+                });
+            case 7:
+                return Render(1.0f, t =>
+                {
+                    float f = 98f + 6f * MathF.Sin(t * 5f);
+                    return (Saw(f * t) * 0.32f + Sine(f * 2f * t) * 0.18f) * Envelope(t, 0.12f, 0.75f, 1.0f);
+                });
+            case 8:
+            {
+                // A party blower: a reedy buzz rising as it unrolls.
+                var rng = new Random(8);
+                float phase = 0f;
+                return Render(0.55f, t =>
+                {
+                    float f = 280f + 260f * MathF.Min(t / 0.3f, 1f);
+                    phase += f / Rate;
+                    return (Square(phase) * 0.22f + (rng.NextSingle() - 0.5f) * 0.1f) * Envelope(t, 0.02f, 0.4f, 0.55f);
+                });
+            }
+            default:
+                return Render(0.42f, t =>
+                {
+                    float local = t < 0.18f ? t : t - 0.22f;
+                    if (local < 0f) return 0f;
+                    return (Square(440f * t) * 0.16f + Square(554f * t) * 0.13f) * Envelope(local, 0.005f, 0.14f, 0.18f);
+                });
+        }
+    }
+
+    /// <summary>A running shower: soft hissing noise, made to loop.</summary>
+    public static float[] ShowerLoop()
+    {
+        var rng = new Random(11);
+        float lp = 0f, lp2 = 0f;
+        float[] samples = Render(2f, t =>
+        {
+            float noise = rng.NextSingle() * 2f - 1f;
+            lp += (noise - lp) * 0.55f;
+            lp2 += (lp - lp2) * 0.06f;
+            float spatter = rng.NextSingle() < 0.002f ? (rng.NextSingle() - 0.5f) * 0.8f : 0f;
+            return ((lp - lp2) * 0.5f + spatter) * (0.85f + 0.15f * MathF.Sin(t * Mathf.Tau * 3f));
+        });
+        return Crossfade(samples, Rate / 10);
+    }
+
+    /// <summary>One drop of water: a short falling "plink".</summary>
+    public static float[] Drip() => Render(0.12f, t => Sine((1400f - 5000f * t) * t) * MathF.Exp(-t * 45f) * 0.5f);
+
+    /// <summary>A drain gurgling: low bubbles popping now and then, made to loop.</summary>
+    public static float[] Gurgle()
+    {
+        var rng = new Random(12);
+        var bubbles = new List<(float Start, float Freq, float Length)>();
+        for (float s = 0f; s < 2.6f; s += 0.06f + rng.NextSingle() * 0.22f) bubbles.Add((s, 140f + rng.NextSingle() * 220f, 0.05f + rng.NextSingle() * 0.08f));
+        float[] samples = Render(3f, t =>
+        {
+            float sum = 0f;
+            foreach ((float start, float freq, float length) in bubbles)
+            {
+                float dt = t - start;
+                if (dt < 0f || dt > length) continue;
+                sum += Sine((freq + 900f * dt) * dt) * MathF.Sin(dt / length * MathF.PI);
+            }
+
+            return sum * 0.35f;
+        });
+        return Crossfade(samples, Rate / 5);
+    }
+
+    /// <summary>A shrink ray: a falling sci-fi warble.</summary>
+    public static float[] Zap()
+    {
+        float phase = 0f;
+        return Render(0.6f, t =>
+        {
+            float f = 1600f * MathF.Exp(-t * 4f) + 120f + 80f * MathF.Sin(t * 70f);
+            phase += f / Rate;
+            return (Square(phase) * 0.18f + Sine(phase * 0.5f) * 0.2f) * Envelope(t, 0.005f, 0.4f, 0.6f);
+        });
+    }
+
+    /// <summary>A magnet switching on: a rising electric hum.</summary>
+    public static float[] Magnet()
+    {
+        float phase = 0f;
+        return Render(0.7f, t =>
+        {
+            float f = 80f + 160f * t;
+            phase += f / Rate;
+            return (Saw(phase) * 0.25f + Sine(phase * 3f) * 0.12f) * (0.7f + 0.3f * MathF.Sin(t * 60f)) * Envelope(t, 0.05f, 0.5f, 0.7f);
+        });
+    }
+
     /// <summary>Marbles spilling onto the floor: a burst of small clicks.</summary>
     public static float[] Rattle()
     {

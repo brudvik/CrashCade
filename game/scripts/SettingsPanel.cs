@@ -132,7 +132,21 @@ public partial class SettingsPanel : CanvasLayer
 
         Row(grid, "Vis FPS", Toggle(_settings.ShowFps, on => _settings.ShowFps = on));
         Row(grid, "Kameraristing ved smell", Toggle(_settings.CameraShake, on => _settings.CameraShake = on));
-        return grid;
+
+        int logs = CrashLog.Count;
+        var openLogs = new Button { Text = logs > 0 ? Loc.F("Åpne mappen ({0} logger)", logs) : Loc.T("Åpne mappen") };
+        openLogs.Pressed += () =>
+        {
+            GameAudio.Instance?.Click();
+            CrashLog.OpenFolder();
+        };
+        Row(grid, "Feillogger", openLogs);
+
+        var column = new VBoxContainer();
+        column.AddThemeConstantOverride("separation", 14);
+        column.AddChild(grid);
+        column.AddChild(SmallLabel(Loc.T("Krasjer eller hakker spillet? Feil skrives til en loggfil. Send den nyeste til den som lagde spillet.")));
+        return column;
     }
 
     private Control SoundTab()
@@ -165,7 +179,35 @@ public partial class SettingsPanel : CanvasLayer
         Row(grid, "Oppløsning (i vindu)", resolution);
 
         Row(grid, "Vertikal synk (VSync)", Toggle(_settings.VSync, on => _settings.VSync = on));
-        return grid;
+
+        var quality = new OptionButton();
+        quality.AddItem(Loc.T("Lav (raskest)"));
+        quality.AddItem(Loc.T("Middels"));
+        quality.AddItem(Loc.T("Høy"));
+        quality.Selected = Math.Clamp(_settings.Graphics, 0, 2);
+        quality.ItemSelected += index =>
+        {
+            _settings.Graphics = (int)index;
+            Changed?.Invoke();
+        };
+        Row(grid, "Grafikkvalitet", quality);
+
+        var view = new OptionButton();
+        foreach (string name in FollowCamera.ViewNames) view.AddItem(Loc.T(name));
+        view.Selected = Math.Clamp(_settings.Camera, 0, FollowCamera.ViewNames.Length - 1);
+        view.ItemSelected += index =>
+        {
+            _settings.Camera = (int)index;
+            Changed?.Invoke();
+        };
+        Row(grid, "Kamera", view);
+
+        var column = new VBoxContainer();
+        column.AddThemeConstantOverride("separation", 14);
+        column.AddChild(grid);
+        column.AddChild(SmallLabel(Loc.T("Hakker spillet? Prøv lavere grafikkvalitet. Lav slår av blekkstreker og skygger, tegner 3D i litt lavere oppløsning og bruker færre partikler.")));
+        column.AddChild(SmallLabel(Loc.F("Bytt kamera i løpet med {0} (eller R3 på håndkontrolleren). Bakfra og førerperspektiv snur med bilen, så venstre er alltid venstre.", GameInput.Describe(GameInput.CycleCamera))));
+        return column;
     }
 
     private Control ControlsTab()

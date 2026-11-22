@@ -116,7 +116,10 @@ public partial class RaceVisuals : Node3D
             }
 
             _bubbled[i] = bubble;
-            _skids.Track(visual, visual.ToGlobal(new Vector3(-0.92f, 0, 0.8f)), visual.ToGlobal(new Vector3(-0.92f, 0, -0.8f)), visual.Skidding && !sunk);
+            // Marks go on the road the car is on (an overpass is above the floor), not where a hop or jump has lifted it.
+            Vector3 leftWheel = visual.ToGlobal(new Vector3(-0.92f, 0, 0.8f)) with { Y = state.Ground };
+            Vector3 rightWheel = visual.ToGlobal(new Vector3(-0.92f, 0, -0.8f)) with { Y = state.Ground };
+            _skids.Track(visual, leftWheel, rightWheel, visual.Skidding && !sunk && state.Height < 0.3f);
             _playroom.CheerNear(visual.Position, visual.Speed);
         }
     }

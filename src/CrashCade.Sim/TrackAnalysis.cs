@@ -10,6 +10,12 @@ public readonly record struct TrackStretch(float Start, float Length)
 }
 
 /// <summary>
+/// A place where the track crosses itself: the two distances along it that meet at <see cref="Point"/>, and the
+/// angle between the two passes (radians, 0 = parallel, π/2 = square).
+/// </summary>
+public readonly record struct TrackCrossing(float DistanceA, float DistanceB, Vector2 Point, float Angle);
+
+/// <summary>
 /// A corner: where it starts and ends, its tightest point and which way it turns (<see cref="Direction"/> +1 = right,
 /// -1 = left). The inside of a corner is on the side of <see cref="Direction"/>: lateral &gt; 0 is right of the car.
 /// </summary>
@@ -124,6 +130,47 @@ public sealed class TrackAnalysis
         }
 
         return inside;
+    }
+
+    private List<TrackCrossing>? _crossings;
+
+    /// <summary>Where the centreline crosses itself (a figure-8 has one), in no particular order.</summary>
+    public IReadOnlyList<TrackCrossing> Crossings => _crossings ??= FindCrossings();
+
+    private List<TrackCrossing> FindCrossings()
+    {
+        var result = new List<TrackCrossing>();
+        Vector2[] pts = Track.Points.ToArray();
+        int n = pts.Length;
+        for (int i = 0; i < n; i++)
+        {
+            Vector2 a = pts[i];
+            Vector2 b = pts[(i + 1) % n];
+            Vector2 min = Vector2.Min(a, b);
+            Vector2 max = Vector2.Max(a, b);
+            for (int j = i + 2; j < n; j++)
+            {
+                float along = _along[j] - _along[i];
+                if (MathF.Min(along, Track.Length - along) < 20f) continue;
+                Vector2 c = pts[j];
+                Vector2 d = pts[(j + 1) % n];
+                if (MathF.Max(c.X, d.X) < min.X || MathF.Min(c.X, d.X) > max.X || MathF.Max(c.Y, d.Y) < min.Y || MathF.Min(c.Y, d.Y) > max.Y) continue;
+
+                Vector2 r = b - a;
+                Vector2 s = d - c;
+                float denom = r.X * s.Y - r.Y * s.X;
+                if (MathF.Abs(denom) < 1e-6f) continue;
+                Vector2 ac = c - a;
+                float t = (ac.X * s.Y - ac.Y * s.X) / denom;
+                float u = (ac.X * r.Y - ac.Y * r.X) / denom;
+                if (t < 0f || t >= 1f || u < 0f || u >= 1f) continue;
+
+                float angle = MathF.Acos(Math.Clamp(MathF.Abs(Vector2.Dot(Vector2.Normalize(r), Vector2.Normalize(s))), 0f, 1f));
+                result.Add(new TrackCrossing(_along[i] + r.Length() * t, _along[j] + s.Length() * u, a + r * t, angle));
+            }
+        }
+
+        return result;
     }
 
     /// <summary>How far a point is from the edge of the road (negative: on the road).</summary>
@@ -258,8 +305,15 @@ public static class TrackValidator
     /// <summary>The train rails run this far out from the road centre on both sides.</summary>
     public const float RailReach = 85f;
 
+    /// <summary>Two passes must cross at least this steeply (radians): a shallow crossing would make a long, wide overpass.</summary>
+    public const float MinCrossingAngle = 55f * MathF.PI / 180f;
+
+    /// <summary>How far along each pass from a crossing the spacing rule doesn't apply (they meet there on purpose).</summary>
+    public const float CrossingZone = 45f;
+
     /// <summary>Problems with the shape alone: curves and spacing.</summary>
-    public static List<string> ShapeProblems(Track track, TrackAnalysis? analysis = null)
+    /// <param name="allowCrossings">The track may cross itself (each crossing becomes an overpass): parts near a crossing may meet.</param>
+    public static List<string> ShapeProblems(Track track, TrackAnalysis? analysis = null, bool allowCrossings = false)
     {
         analysis ??= TrackAnalysis.Of(track);
         var problems = new List<string>();
@@ -284,22 +338,64 @@ public static class TrackValidator
                 if (gap < SeparationAlong) continue;
                 if (Vector2.DistanceSquared(pts[i], pts[j]) <= MinSeparation * MinSeparation)
                 {
+                    if (allowCrossings && NearCrossing(track, analysis, analysis.DistanceOfPoint(i), analysis.DistanceOfPoint(j))) continue;
                     problems.Add($"Track parts at {analysis.DistanceOfPoint(i):F0} m and {analysis.DistanceOfPoint(j):F0} m are too close.");
                     return problems;
                 }
             }
         }
 
+        if (allowCrossings)
+        {
+            foreach (TrackCrossing c in analysis.Crossings)
+            {
+                if (c.Angle < MinCrossingAngle) problems.Add($"The crossing at {c.DistanceA:F0} m / {c.DistanceB:F0} m is too shallow ({c.Angle * 180f / MathF.PI:F0}°).");
+            }
+        }
+        else if (analysis.Crossings.Count > 0)
+        {
+            problems.Add($"The track crosses itself at {analysis.Crossings[0].DistanceA:F0} m.");
+        }
+
         return problems;
+    }
+
+    /// <summary>Whether two distances are on the two passes of one crossing, close to it.</summary>
+    private static bool NearCrossing(Track track, TrackAnalysis analysis, float a, float b)
+    {
+        foreach (TrackCrossing c in analysis.Crossings)
+        {
+            bool near(float d, float at) => MathF.Abs(TrackFeatures.Delta(track, at, d)) < CrossingZone;
+            if ((near(a, c.DistanceA) && near(b, c.DistanceB)) || (near(a, c.DistanceB) && near(b, c.DistanceA))) return true;
+        }
+
+        return false;
     }
 
     /// <summary>Everything: shape, start, and the features.</summary>
     public static List<string> Problems(Track track, bool requireStartStraight = true)
     {
         var analysis = TrackAnalysis.Of(track);
-        List<string> problems = ShapeProblems(track, analysis);
-        float hw = track.HalfWidth;
         TrackFeatures f = track.Features;
+        List<string> problems = ShapeProblems(track, analysis, allowCrossings: f.Overpasses.Count > 0);
+        float hw = track.HalfWidth;
+
+        // Every crossing needs its overpass, and the start may not be on one.
+        foreach (TrackCrossing c in analysis.Crossings)
+        {
+            bool covered = f.Overpasses.Any(o =>
+                (MathF.Abs(TrackFeatures.Delta(track, o.Center, c.DistanceA)) < 3f && MathF.Abs(TrackFeatures.Delta(track, o.LowerCenter, c.DistanceB)) < 3f)
+                || (MathF.Abs(TrackFeatures.Delta(track, o.Center, c.DistanceB)) < 3f && MathF.Abs(TrackFeatures.Delta(track, o.LowerCenter, c.DistanceA)) < 3f));
+            if (!covered && f.Overpasses.Count > 0) problems.Add($"The crossing at {c.DistanceA:F0} m has no overpass.");
+        }
+
+        foreach (Overpass o in f.Overpasses)
+        {
+            if (Overlap(track, o.Start, o.Length, -26f, 36f, 0f) || Overlap(track, o.LowerCenter - 20f, 40f, -26f, 36f, 0f))
+            {
+                problems.Add($"The overpass at {o.Center:F0} m is on the start grid.");
+            }
+        }
 
         // The grid stands up to ~24 m behind the line; it must all be on the straight.
         if (requireStartStraight)
@@ -355,6 +451,22 @@ public static class TrackValidator
         {
             foreach (float l in row.Laterals) Lateral("Gift box", l - TrackFeatures.ItemBoxRadius, l + TrackFeatures.ItemBoxRadius);
             solid.Add(("gift boxes", row.Distance - 1f, 2f));
+        }
+
+        // Nothing solid on the overpass, nor on the road under it.
+        foreach (Overpass o in f.Overpasses)
+        {
+            solid.Add(("overpass", o.Start, o.Length));
+            solid.Add(("road under an overpass", o.LowerCenter - 12f, 24f));
+        }
+
+        foreach (Tunnel tn in f.Tunnels) solid.Add(("tunnel", tn.Start, tn.End - tn.Start));
+        foreach (WaterChannel ch in f.Channels) solid.Add(("water channel", ch.Distance - ch.Width / 2f, ch.Width));
+        foreach (DiggerSpot dg in f.Diggers) solid.Add(("digger", dg.Distance, dg.Length));
+        foreach (SandCastle sc in f.Castles)
+        {
+            Lateral("Sand castle", sc.Lateral - SandCastle.Radius, sc.Lateral + SandCastle.Radius);
+            solid.Add(("sand castle", sc.Distance - SandCastle.Radius, SandCastle.Radius * 2f));
         }
 
         if (f.Crossing is { } crossing)

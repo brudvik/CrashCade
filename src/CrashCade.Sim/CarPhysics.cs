@@ -134,7 +134,8 @@ public static class CarPhysics
     /// <summary>Puts the car back on the centreline, facing the racing direction, standing still.</summary>
     public static void ResetToTrack(ref CarState s, Track track, ref int trackHint)
     {
-        TrackQuery q = track.Query(s.Position);
+        // The car's own hint keeps it on its pass where the track crosses itself.
+        TrackQuery q = track.Query(s.Position, trackHint);
         trackHint = q.Segment;
         s.Position = q.ClosestPoint;
         s.Heading = MathF.Atan2(q.Tangent.Y, q.Tangent.X);

@@ -85,7 +85,7 @@ public partial class CarVisual : Node3D
         var white = Toon.Material(new Color(0.98f, 0.98f, 0.96f), 0.4f);
         var hub = Toon.Material(new Color(0.95f, 0.92f, 0.85f), 0.4f);
 
-        AddChild(new Label3D
+        _nameLabel = new Label3D
         {
             Text = name,
             Font = UiTheme.Body,
@@ -98,7 +98,8 @@ public partial class CarVisual : Node3D
             OutlineModulate = UiTheme.Ink,
             Position = new Vector3(0, 3.3f, 0),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-        });
+        };
+        AddChild(_nameLabel);
 
         _contactShadow = ContactShadow();
         AddChild(_contactShadow);
@@ -287,8 +288,10 @@ public partial class CarVisual : Node3D
     {
         if (_height > 0.4f && s.Height <= 0f) _stretchVelocity -= 4f;
         _height = s.Height;
-        Position = s.Position.ToGodot(_hop + _height);
+        Position = s.Position.ToGodot(s.Ground + _hop + _height);
         Rotation = new Vector3(0, Convert.HeadingToYaw(s.Heading), 0);
+        UpdateSlope(s, delta);
+        if (_nameLabel != null) _nameLabel.Scale = Vector3.One * LabelScale;
 
         Vector3 velocity = s.Velocity.ToGodot();
         float speed = s.ForwardSpeed;
@@ -304,12 +307,13 @@ public partial class CarVisual : Node3D
         DetectImpact(velocity, delta);
         AnimateDizzy(s, delta);
         AnimateStink();
+        AnimateGifts(s, delta);
 
         // Lean out of corners, squat under acceleration, dive under braking.
         float blend = 1f - Mathf.Exp(-10f * delta);
         _roll = Mathf.Lerp(_roll, Mathf.Clamp(s.YawRate * Mathf.Abs(speed) * 0.007f, -0.16f, 0.16f), blend);
         _pitch = Mathf.Lerp(_pitch, Mathf.Clamp(accel * 0.0025f, -0.08f, 0.08f), blend);
-        _tilt.Rotation = new Vector3(_roll, 0, _pitch);
+        _tilt.Rotation = new Vector3(_roll + _wallRoll, 0, _pitch + _slope);
         PlaceContactShadow();
 
         foreach (Node3D wheel in _frontWheels) wheel.Rotation = new Vector3(0, -steer * 0.45f, 0);
@@ -344,6 +348,10 @@ public partial class CarVisual : Node3D
         Rotation = new Vector3(0, yaw, 0);
         _tilt.Rotation = Vector3.Zero;
         PlaceContactShadow();
+        _size = 1f;
+        Scale = Vector3.One;
+        if (_magnet != null) _magnet.Visible = false;
+        if (_ink != null) _ink.Visible = false;
         _stars.Visible = false;
         _shield.Visible = false;
         _bubble.Visible = false;
@@ -431,6 +439,107 @@ public partial class CarVisual : Node3D
         }
 
         if (_propeller != null) _propeller.RotateY(delta * (4f + Speed * 1.2f));
+    }
+
+    private float _size = 1f;
+    private Node3D? _magnet;
+    private Node3D? _ink;
+
+    private Label3D? _nameLabel;
+
+    /// <summary>Hides the name over the car (the player's own, when the camera is right behind it in a tunnel).</summary>
+    /// <summary>Name labels are made to be read from high above; from behind or the driver's seat they are much closer, so smaller.</summary>
+    public static float LabelScale = 1f;
+
+    public void SetNameVisible(bool visible)
+    {
+        if (_nameLabel != null) _nameLabel.Visible = visible;
+    }
+
+    private float _slope;
+    private float _wallRoll;
+    private float _lastGround;
+    private Vector2 _lastFlat;
+
+    /// <summary>Nose up going up an overpass ramp, down coming off it; leaning on a tunnel's round wall.</summary>
+    private void UpdateSlope(in CarState s, float delta)
+    {
+        var flat = new Vector2(s.Position.X, s.Position.Y);
+        float moved = flat.DistanceTo(_lastFlat);
+        float target = moved > 0.02f && moved < 5f ? Mathf.Atan2(s.Ground - _lastGround, moved) : _slope;
+        float blend = 1f - Mathf.Exp(-12f * delta);
+        _slope = Mathf.Lerp(_slope, Mathf.Clamp(target, -0.5f, 0.5f), blend);
+        _wallRoll = Mathf.Lerp(_wallRoll, -s.WallRide * 0.6f, blend);
+        _lastGround = s.Ground;
+        _lastFlat = flat;
+    }
+
+    /// <summary>The horn: the car bounces on its springs.</summary>
+    public void Honk()
+    {
+        _stretchVelocity += 2.8f;
+        _surprise = 0.3f;
+    }
+
+    /// <summary>
+    /// Gifts that show on the car: shrunk by a shrink ray (smoothly, with a wobble on the way), a red magnet on
+    /// the nose while it pulls, and ink splashed over the eyes.
+    /// </summary>
+    private void AnimateGifts(in CarState s, float delta)
+    {
+        float target = s.ShrinkTime > 0f ? 0.55f : 1f;
+        _size = Mathf.Lerp(_size, target, 1f - Mathf.Exp(-6f * delta));
+        float wobble = Mathf.Abs(_size - target) > 0.02f ? Mathf.Sin(_time * 40f) * 0.04f : 0f;
+        Scale = Vector3.One * (_size + wobble);
+
+        if (s.MagnetTime > 0f && _magnet == null)
+        {
+            _magnet = BuildMagnet();
+            _squash.AddChild(_magnet);
+        }
+
+        if (_magnet != null)
+        {
+            _magnet.Visible = s.MagnetTime > 0f;
+            if (_magnet.Visible) _magnet.Position = new Vector3(1.75f + Mathf.Sin(_time * 30f) * 0.04f, 1.0f, 0);
+        }
+
+        if (s.InkTime > 0f && _ink == null)
+        {
+            _ink = BuildInkSplat();
+            _squash.AddChild(_ink);
+        }
+
+        if (_ink != null) _ink.Visible = s.InkTime > 0f;
+    }
+
+    /// <summary>A red horseshoe magnet with silver tips, pointing forwards.</summary>
+    private static Node3D BuildMagnet()
+    {
+        var root = new Node3D { Name = "Magnet" };
+        var red = Toon.Paint(new Color(0.9f, 0.15f, 0.2f));
+        var silver = Toon.Material(new Color(0.85f, 0.87f, 0.92f), 0.3f);
+        root.AddChild(Part(new TorusMesh { InnerRadius = 0.22f, OuterRadius = 0.42f }, red, new Vector3(-0.1f, 0, 0), new Vector3(90, 0, 0)));
+        foreach (float z in new[] { -0.32f, 0.32f })
+        {
+            root.AddChild(Part(new BoxMesh { Size = new Vector3(0.4f, 0.2f, 0.2f) }, red, new Vector3(0.12f, 0, z)));
+            root.AddChild(Part(new BoxMesh { Size = new Vector3(0.16f, 0.21f, 0.21f) }, silver, new Vector3(0.38f, 0, z)));
+        }
+
+        // Only the front half of the ring shows; hide the back half inside the bonnet.
+        return root;
+    }
+
+    /// <summary>Dark ink splashed over the car's eyes, with a couple of drips.</summary>
+    private static Node3D BuildInkSplat()
+    {
+        var root = new Node3D { Name = "Ink" };
+        var ink = Toon.Material(new Color(0.07f, 0.05f, 0.14f), 0.2f);
+        root.AddChild(Part(new SphereMesh { Radius = 0.5f, Height = 1f }, ink, new Vector3(1.08f, 1.04f, 0), scale: new Vector3(0.3f, 0.75f, 1.6f)));
+        root.AddChild(Part(new SphereMesh { Radius = 0.18f, Height = 0.36f }, ink, new Vector3(1.2f, 0.72f, 0.3f), scale: new Vector3(0.6f, 1.4f, 0.8f)));
+        root.AddChild(Part(new SphereMesh { Radius = 0.14f, Height = 0.28f }, ink, new Vector3(1.22f, 0.78f, -0.45f), scale: new Vector3(0.6f, 1.6f, 0.8f)));
+        root.AddChild(Part(new SphereMesh { Radius = 0.22f, Height = 0.44f }, ink, new Vector3(0.6f, 1.32f, 0.2f), scale: new Vector3(1.2f, 0.4f, 1f)));
+        return root;
     }
 
     private static ShaderMaterial BubbleMaterial()

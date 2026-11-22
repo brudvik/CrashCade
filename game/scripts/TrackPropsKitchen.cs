@@ -129,6 +129,7 @@ public partial class TrackProps
     private Node3D Smear(SurfacePatch patch)
     {
         if (patch.Kind == SurfaceKind.Grater) return Grater(patch);
+        if (patch.Kind == SurfaceKind.Soap) return Suds(patch);
         var root = new Node3D { Name = patch.Kind.ToString() };
         bool butter = patch.Kind == SurfaceKind.Butter;
         var material = Toon.Material(butter ? new Color(1f, 0.9f, 0.45f) : new Color(0.62f, 0.3f, 0.08f), butter ? 0.35f : 0.1f);

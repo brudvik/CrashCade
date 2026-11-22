@@ -4,6 +4,17 @@ namespace CrashCade.Sim;
 
 public static class TrackCollision
 {
+    /// <summary>How far up a tunnel's round wall a car at this spot is: 0 on the flat, 1 (right) or -1 (left) at the top of the curve.</summary>
+    public static float TunnelWallRide(Track track, float distance, float lateral, float radius)
+    {
+        if (track.Features.TunnelAt(track, distance) == null) return 0f;
+        (float min, float max, _, _) = track.Features.WallsAt(track, distance);
+        float upRight = lateral - (max - radius - Tunnel.CurveWidth);
+        float upLeft = (min + radius + Tunnel.CurveWidth) - lateral;
+        if (upRight > 0f) return MathF.Min(1f, upRight / Tunnel.CurveWidth);
+        return upLeft > 0f ? -MathF.Min(1f, upLeft / Tunnel.CurveWidth) : 0f;
+    }
+
     /// <summary>
     /// Updates the car's track distance and keeps it between the walls (and the blocks of any narrowing).
     /// Grazing a wall costs little; driving straight into one stops the car and leaves it seeing stars.
@@ -17,6 +28,25 @@ public static class TrackCollision
 
         (float min, float max, float minSlope, float maxSlope) = track.Features.WallsAt(track, q.Distance);
         Vector2 right = new(-q.Tangent.Y, q.Tangent.X);
+        bool tunnel = track.Features.TunnelAt(track, q.Distance) != null;
+        s.WallRide = 0f;
+        if (tunnel)
+        {
+            // A round tube: near each wall the floor curves up, and the car slides back towards the middle.
+            float upRight = q.Lateral - (max - p.Radius - Tunnel.CurveWidth);
+            float upLeft = (min + p.Radius + Tunnel.CurveWidth) - q.Lateral;
+            if (upRight > 0f)
+            {
+                s.Velocity -= right * (p.TunnelWallPush * upRight / Tunnel.CurveWidth * World.TickDelta);
+                s.WallRide = MathF.Min(1f, upRight / Tunnel.CurveWidth);
+            }
+            else if (upLeft > 0f)
+            {
+                s.Velocity += right * (p.TunnelWallPush * upLeft / Tunnel.CurveWidth * World.TickDelta);
+                s.WallRide = -MathF.Min(1f, upLeft / Tunnel.CurveWidth);
+            }
+        }
+
         Vector2 outward;
         if (q.Lateral > max - p.Radius)
         {
@@ -42,7 +72,13 @@ public static class TrackCollision
         s.Events |= CarEvents.WallHit;
         s.ImpactSpeed = MathF.Max(s.ImpactSpeed, intoWall);
 
-        bool slam = intoWall >= p.WallSlamSpeed && intoWall / MathF.Max(speed, 0.01f) > 0.6f;
+        // A tunnel's round wall never stops a car dead: it slides along it.
+        bool slam = !tunnel && intoWall >= p.WallSlamSpeed && intoWall / MathF.Max(speed, 0.01f) > 0.6f;
+        if (tunnel)
+        {
+            s.Velocity = along * 0.97f - outward * (intoWall * 0.2f);
+            return;
+        }
         if (slam)
         {
             s.Velocity = along * p.WallSlamKeep - outward * (intoWall * p.WallBounce * 0.5f);
@@ -131,7 +167,8 @@ public static class CarCollision
         return (Victim(ref a, pa, va0, vb0, toAttacker: n, impact, mb / ma), HitKind.None);
     }
 
-    private static float Mass(in CarState s, CarParams p) => 1f + (s.BoostTime > 0f ? p.BoostMassBonus : 0f);
+    private static float Mass(in CarState s, CarParams p) =>
+        (1f + (s.BoostTime > 0f ? p.BoostMassBonus : 0f)) * (s.ShrinkTime > 0f ? p.ShrinkMass : 1f);
 
     private static void AttackerLoss(ref CarState s, CarParams p, Vector2 velocityBefore, Vector2 towardsVictim)
     {
