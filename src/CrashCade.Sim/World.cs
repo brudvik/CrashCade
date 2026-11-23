@@ -26,6 +26,12 @@ public sealed class RaceCar
     /// <summary>Speed and catch-up strength: the bot difficulty for bots, full for players.</summary>
     public BotSkill Skill { get; set; } = BotSkill.Human;
 
+    /// <summary>Start-line state (<see cref="StartLine"/>): throttle down now, when it went down (seconds before GO), decided yet, boost due.</summary>
+    public bool StartThrottleDown { get; set; }
+    public float? StartPressAt { get; set; }
+    public bool StartDecided { get; set; }
+    public bool RocketDue { get; set; }
+
     /// <summary>The autopilot's memory for getting unstuck: how long it has been stuck facing a wall, and how long it still backs out.</summary>
     public float BotStuckTime { get; set; }
     public float BotReverseTime { get; set; }
@@ -227,6 +233,16 @@ public sealed class World
     /// <summary>The kitchen's ball is an egg: it cracks on the first car it hits and leaves its yolk on the road.</summary>
     public bool EggBreaks => Track.Theme == TrackTheme.Kitchen;
 
+    /// <summary>Day, evening or night (looks only: low sun, or lights on and the room dark). Decided by the host, sent in RaceStart.</summary>
+    public Daylight Light { get; set; }
+
+    /// <summary>The race is run at night.</summary>
+    public bool Night
+    {
+        get => Light == Daylight.Night;
+        set => Light = value ? Daylight.Night : Daylight.Day;
+    }
+
     /// <summary>When the egg that cracked set off (one ball from the schedule), or NaN.</summary>
     private float _crackedEgg = float.NaN;
 
@@ -367,6 +383,13 @@ public sealed class World
             car.PreviousState = car.State;
             car.State.Events = CarEvents.None;
             car.State.ImpactSpeed = 0f;
+            if (car.RocketDue)
+            {
+                car.RocketDue = false;
+                car.State.BoostTime = MathF.Max(car.State.BoostTime, StartLine.RocketBoostTime);
+                car.State.LastBoostTier = 2;
+                car.State.Events |= CarEvents.BoostStarted | CarEvents.RocketStart;
+            }
 
             if (car.Simulated && car.State.FallTime > 0f)
             {
@@ -653,7 +676,7 @@ public sealed class World
     }
 
     /// <summary>The nearest car ahead on the road within the magnet's reach, or null.</summary>
-    private RaceCar? MagnetTarget(RaceCar car)
+    public RaceCar? MagnetTarget(RaceCar car)
     {
         RaceCar? best = null;
         float bestAhead = float.MaxValue;

@@ -62,7 +62,14 @@ public partial class Effects : Node3D
     {
         if (Disabled) return;
         size *= WordScale;
-        var label = new Label3D
+        // The word and its mirror twin (only the rear-view mirror sees that one; it flips it back to readable).
+        var word = new Node3D
+        {
+            Position = position + new Vector3(_rng.NextSingle() - 0.5f, 0.5f, _rng.NextSingle() - 0.5f),
+            Scale = Vector3.One * 0.2f,
+        };
+        AddChild(word);
+        Label3D[] labels = RearMirror.WithTwin(word, () => new Label3D
         {
             Text = text,
             Font = UiTheme.Comic,
@@ -73,19 +80,20 @@ public partial class Effects : Node3D
             NoDepthTest = true,
             Modulate = color,
             OutlineModulate = UiTheme.Ink,
-            Position = position + new Vector3(_rng.NextSingle() - 0.5f, 0.5f, _rng.NextSingle() - 0.5f),
-            Scale = Vector3.One * 0.2f,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-        };
-        AddChild(label);
+        });
 
-        Tween tween = label.CreateTween();
-        tween.TweenProperty(label, "scale", Vector3.One * size * 1.25f, 0.1f).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
-        tween.TweenProperty(label, "scale", Vector3.One * size, 0.12f);
-        tween.Parallel().TweenProperty(label, "position", label.Position + new Vector3(0, 2.5f, 0), 0.75f).SetEase(Tween.EaseType.Out);
-        tween.TweenProperty(label, "modulate:a", 0f, 0.25f);
-        tween.Parallel().TweenProperty(label, "outline_modulate:a", 0f, 0.25f);
-        tween.TweenCallback(Callable.From(label.QueueFree));
+        Tween tween = word.CreateTween();
+        tween.TweenProperty(word, "scale", Vector3.One * size * 1.25f, 0.1f).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(word, "scale", Vector3.One * size, 0.12f);
+        tween.Parallel().TweenProperty(word, "position", word.Position + new Vector3(0, 2.5f, 0), 0.75f).SetEase(Tween.EaseType.Out);
+        foreach (Label3D label in labels)
+        {
+            tween.Parallel().TweenProperty(label, "modulate:a", 0f, 0.25f).SetDelay(0.75f);
+            tween.Parallel().TweenProperty(label, "outline_modulate:a", 0f, 0.25f).SetDelay(0.75f);
+        }
+
+        tween.TweenCallback(Callable.From(word.QueueFree));
     }
 
     public void Sparks(Vector3 position, float strength)
@@ -129,6 +137,61 @@ public partial class Effects : Node3D
         }
 
         Word(position + new Vector3(0, 1.8f, 0), Loc.T("PLOPP!"), new Color(0.65f, 0.92f, 1f), 1.3f);
+    }
+
+    /// <summary>A landing after a jump: a puff of dust and comic ink lines bursting out flat on the road.</summary>
+    public void Landing(Vector3 position, float strength, Color dust)
+    {
+        if (Disabled) return;
+        float size = Mathf.Clamp(strength / 12f, 0.5f, 1.4f);
+        CpuParticles3D puff = Burst(position + new Vector3(0, 0.2f, 0), (int)(18 * size), 0.6f, dust, 0.3f, 0.7f, glow: false);
+        puff.Direction = Vector3.Up;
+        puff.Spread = 80f;
+        puff.InitialVelocityMin = 2f;
+        puff.InitialVelocityMax = 5f;
+        puff.Gravity = new Vector3(0, -2f, 0);
+
+        // Ink: short strokes radiating from the spot, growing and fading.
+        var lines = new Node3D { Position = position + new Vector3(0, 0.06f, 0) };
+        AddChild(lines);
+        var ink = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            AlbedoColor = UiTheme.Ink,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        };
+        int count = 10;
+        for (int i = 0; i < count; i++)
+        {
+            float angle = i * Mathf.Tau / count + (float)_rng.NextDouble() * 0.3f;
+            var stroke = new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(0.9f + (float)_rng.NextDouble() * 0.6f, 0.02f, 0.12f) },
+                MaterialOverride = ink,
+                Position = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * 1.6f * size,
+                Rotation = new Vector3(0, -angle, 0),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            };
+            lines.AddChild(stroke);
+        }
+
+        lines.Scale = Vector3.One * 0.5f;
+        Tween tween = lines.CreateTween();
+        tween.TweenProperty(lines, "scale", Vector3.One * (1.1f + size * 0.3f), 0.18f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(ink, "albedo_color:a", 0f, 0.35f);
+        tween.TweenCallback(Callable.From(lines.QueueFree));
+    }
+
+    /// <summary>Sparks off a car scraping along the rails: a short spray sideways and back.</summary>
+    public void Scrape(Vector3 position, Vector3 away)
+    {
+        if (Disabled) return;
+        CpuParticles3D sparks = Burst(position, 8, 0.3f, new Color(1f, 0.8f, 0.35f), 0.06f, 0.13f, glow: true);
+        sparks.Direction = away;
+        sparks.Spread = 35f;
+        sparks.InitialVelocityMin = 4f;
+        sparks.InitialVelocityMax = 8f;
+        sparks.Gravity = new Vector3(0, -14f, 0);
     }
 
     /// <summary>A shower of colourful confetti.</summary>

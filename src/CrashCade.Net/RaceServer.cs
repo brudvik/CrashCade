@@ -33,6 +33,9 @@ public sealed class ServerOptions
 
     /// <summary>The catch-up level the host chose (already applied to <see cref="CarParams"/>), shown in the lobby.</summary>
     public CatchUpLevel CatchUpLevel = CatchUpLevel.Normal;
+
+    /// <summary>Day, night or random (about one race in four at night).</summary>
+    public TimeOfDay TimeOfDay = TimeOfDay.Day;
 }
 
 /// <summary>
@@ -52,6 +55,9 @@ public sealed class RaceServer : IDisposable
     private int _raceId;
     private readonly Dictionary<byte, RaceCar> _carByPlayer = [];
     private readonly Dictionary<byte, uint> _lastCarUpdate = [];
+
+    /// <summary>Which player drives each car (by car id); bots are not in it.</summary>
+    private readonly Dictionary<int, byte> _ownerOfCar = [];
     private CarLook[] _carLooks = [];
     private int[] _carKeys = [];
     private Championship? _series;
@@ -202,9 +208,8 @@ public sealed class RaceServer : IDisposable
         string name = r.ReadString().Trim();
         if (version == Protocol.Version)
         {
-            CarLook wanted = CarLook.From(r.ReadByte(), r.ReadByte());
-            player.Hat = wanted.Hat;
-            player.Color = FreeColor(wanted.Color);
+            CarLook wanted = r.ReadLook();
+            player.Look = wanted with { Color = FreeColor(wanted.Color) };
         }
         else
         {
@@ -346,6 +351,7 @@ public sealed class RaceServer : IDisposable
         _raceId++;
         int seed = Random.Shared.Next();
         var race = new Race(TrackCatalog.Create(_options.Track.Next), new RaceSettings { Laps = _options.Laps }, seed);
+        race.World.Light = TimeOfDayRules.Resolve(_options.TimeOfDay, seed);
         _options.Track = _options.Track.Advance();
         CarParams parameters = _options.CarParams.Clone();
         var looks = new List<CarLook>();
@@ -356,15 +362,17 @@ public sealed class RaceServer : IDisposable
         _recorded = false;
 
         _carByPlayer.Clear();
+        _ownerOfCar.Clear();
         _lastCarUpdate.Clear();
         _lastExtras = [];
 
         foreach (Player player in players)
         {
-            RaceCar car = race.AddCar(player.Name, parameters);
+            RaceCar car = race.AddCar(player.Name, CarClasses.Apply(parameters, player.Look.Class));
             car.Simulated = false;
             _carByPlayer[player.Id] = car;
-            car.Look = new CarLook(player.Color, player.Hat);
+            _ownerOfCar[car.Id] = player.Id;
+            car.Look = player.Look;
             looks.Add(car.Look);
             owners.Add(player.Id);
             sentNames.Add(player.Name);
@@ -380,9 +388,10 @@ public sealed class RaceServer : IDisposable
                 int bot = i % BotRoster.Count;
                 keys.Add(1000 + bot);
                 string? chosen = _options.BotNames?.Invoke(bot);
-                RaceCar botCar = race.AddCar(BotRoster.NameOf(bot, _options.BotNames), parameters, isBot: true, BotRoster.Profiles[bot], BotSkill.For(_options.BotDifficulty));
+                CarLook botLook = CarLook.ForBot(bot, freeColors.Count > 0 ? freeColors.Dequeue() : (byte)0);
+                RaceCar botCar = race.AddCar(BotRoster.NameOf(bot, _options.BotNames), CarClasses.Apply(parameters, botLook.Class), isBot: true, BotRoster.Profiles[bot], BotSkill.For(_options.BotDifficulty));
                 sentNames.Add(string.IsNullOrWhiteSpace(chosen) ? "" : chosen.Trim()[..Math.Min(chosen.Trim().Length, Protocol.MaxNameLength)]);
-                botCar.Look = new CarLook(freeColors.Count > 0 ? freeColors.Dequeue() : (byte)0, CarLook.BotHat(bot));
+                botCar.Look = botLook;
                 looks.Add(botCar.Look);
                 owners.Add(0);
             }
@@ -408,13 +417,13 @@ public sealed class RaceServer : IDisposable
         w.WriteByte((byte)race.Settings.Laps);
         w.WriteFloat(race.Settings.CountdownSeconds);
         w.WriteCarParams(parameters);
+        w.WriteByte((byte)race.World.Light);
         w.WriteByte((byte)race.Cars.Count);
         foreach (RaceCar car in race.Cars)
         {
             w.WriteString(sentNames[car.Id]);
             w.WriteByte((byte)Math.Min(car.JokerCooldown, 255));
-            w.WriteByte(_carLooks[car.Id].Color);
-            w.WriteByte((byte)_carLooks[car.Id].Hat);
+            w.WriteLook(_carLooks[car.Id]);
             w.WriteByte(owners[car.Id]);
             w.WriteBool(car.RottenEgg);
         }
@@ -461,6 +470,12 @@ public sealed class RaceServer : IDisposable
         w.WriteByte((byte)race.Cars.Count);
         foreach (RaceCar car in race.Cars)
         {
+            // The tick of the game that drove the car (the player's own clock, or ours for bots), so the other
+            // games can space its states evenly even when its updates reach us unevenly.
+            uint source = _ownerOfCar.TryGetValue(car.Id, out byte owner) && _lastCarUpdate.TryGetValue(owner, out uint sequence)
+                ? sequence * (uint)Protocol.SendInterval
+                : _tick;
+            w.WriteUShort((ushort)source);
             w.WriteCarState(car.State, car.Input.Steer);
             w.WriteByte((byte)Math.Min(car.Laps.LapsCompleted, race.Settings.Laps));
             w.WriteByte(positions[car.Id]);
@@ -494,6 +509,7 @@ public sealed class RaceServer : IDisposable
         w.WriteBool(_race is { Phase: not RacePhase.Finished });
         w.WriteByte((byte)_options.BotDifficulty);
         w.WriteByte((byte)_options.CatchUpLevel);
+        w.WriteByte((byte)_options.TimeOfDay);
         w.WriteByte((byte)_options.SeriesLength);
         w.WriteByte((byte)Math.Clamp(_options.BotFillTarget, 1, Protocol.MaxPlayers));
         w.WriteByte((byte)_options.Track.Source);
@@ -503,8 +519,7 @@ public sealed class RaceServer : IDisposable
         {
             w.WriteByte(player.Id);
             w.WriteString(player.Name);
-            w.WriteByte(player.Color);
-            w.WriteByte((byte)player.Hat);
+            w.WriteLook(player.Look);
             w.WriteBool(player.Ready);
         }
 
@@ -514,7 +529,7 @@ public sealed class RaceServer : IDisposable
     /// <summary>The colour the player asked for if nobody has it, else the lowest free one.</summary>
     private byte FreeColor(byte wanted)
     {
-        var used = _players.Values.Where(p => p.Welcomed).Select(p => p.Color).ToHashSet();
+        var used = _players.Values.Where(p => p.Welcomed).Select(p => p.Look.Color).ToHashSet();
         if (!used.Contains(wanted)) return wanted;
         for (byte c = 0; c < CarLook.ColorCount; c++)
         {
@@ -543,8 +558,7 @@ public sealed class RaceServer : IDisposable
         public int Connection { get; } = connection;
         public byte Id { get; } = id;
         public string Name { get; set; } = "";
-        public byte Color { get; set; }
-        public HatKind Hat { get; set; }
+        public CarLook Look { get; set; }
         public bool Ready { get; set; }
         public bool Welcomed { get; set; }
     }

@@ -57,8 +57,10 @@ public sealed class OfflineSession : IRaceSession
     /// <param name="tracks">Which track to drive; with <see cref="TrackSource.Random"/> a new one every race.</param>
     /// <param name="bots">How many bots to race against: 0 (drive alone) to <see cref="MaxBots"/>.</param>
     public OfflineSession(string playerName, CarParams parameters, int laps = 3, int? seed = null, Func<int, string?>? botNames = null,
-        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1, TrackSelection? tracks = null, CarLook look = default, int bots = 3)
+        BotDifficulty difficulty = BotDifficulty.Normal, int seriesLength = 1, TrackSelection? tracks = null, CarLook look = default, int bots = 3,
+        TimeOfDay timeOfDay = TimeOfDay.Day)
     {
+        TimeOfDay = timeOfDay;
         _bots = Math.Clamp(bots, 0, MaxBots);
         _series = new Championship(seriesLength);
         _laps = laps;
@@ -74,18 +76,24 @@ public sealed class OfflineSession : IRaceSession
         NewRace();
     }
 
+    /// <summary>Day, night or random for each race.</summary>
+    public TimeOfDay TimeOfDay { get; set; }
+
     /// <summary>A fresh race on the next track, with the same player and bots.</summary>
     private void NewRace()
     {
-        _race = new Race(TrackCatalog.Create(_tracks.Next), new RaceSettings { Laps = _laps }, _fixedSeed ?? Random.Shared.Next());
+        int seed = _fixedSeed ?? Random.Shared.Next();
+        _race = new Race(TrackCatalog.Create(_tracks.Next), new RaceSettings { Laps = _laps }, seed);
         _tracks = _tracks.Advance();
-        LocalCar = _race.AddCar(_playerName, LocalParams);
+        _race.World.Light = TimeOfDayRules.Resolve(TimeOfDay, seed);
+        LocalCar = _race.AddCar(_playerName, CarClasses.Apply(LocalParams, _look.Class));
         LocalCar.Look = _look;
         var freeColors = new Queue<byte>(Enumerable.Range(0, CarLook.ColorCount).Select(c => (byte)c).Where(c => c != _look.Color));
         for (int i = 0; i < _bots; i++)
         {
-            RaceCar bot = _race.AddCar(BotRoster.NameOf(i, _botNames), LocalParams, isBot: true, BotRoster.Profiles[i], BotSkill.For(_difficulty));
-            bot.Look = new CarLook(freeColors.Dequeue(), CarLook.BotHat(i));
+            CarLook botLook = CarLook.ForBot(i, freeColors.Dequeue());
+            RaceCar bot = _race.AddCar(BotRoster.NameOf(i, _botNames), CarClasses.Apply(LocalParams, botLook.Class), isBot: true, BotRoster.Profiles[i], BotSkill.For(_difficulty));
+            bot.Look = botLook;
         }
 
         RaceGeneration++;

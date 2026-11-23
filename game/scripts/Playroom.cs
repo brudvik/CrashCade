@@ -103,6 +103,7 @@ public partial class Playroom : Node3D
         }
 
         BuildSurroundings();
+        BuildNight(track);
     }
 
     public override void _Process(double delta) => Animate((float)delta);
@@ -366,6 +367,10 @@ public partial class Playroom : Node3D
 
     private void AddSpectator(Node3D parent, Vector3 position)
     {
+        // The shadow stays on the floor while they jump.
+        MeshInstance3D blob = Toon.Blob(new Vector2(1.7f, 1.7f), 0.4f);
+        blob.Position = position with { Y = 0.07f };
+        parent.AddChild(blob);
         if (_theme == TrackTheme.Bathroom)
         {
             Node3D duck = DuckSpectator();
@@ -427,6 +432,15 @@ public partial class Playroom : Node3D
             if (!IsFree(track, pos, radius)) continue;
 
             Node3D toy = make();
+            Aabb footprint = Toon.Bounds(toy);
+            if (footprint.Size.X > 0.5f && footprint.Size.Z > 0.5f)
+            {
+                // A soft dark patch under it, a little wider than the toy, on the floor.
+                MeshInstance3D blob = Toon.Blob(new Vector2(footprint.Size.X, footprint.Size.Z) * 1.3f + new Vector2(1.5f, 1.5f), 0.4f);
+                blob.Position = new Vector3(footprint.GetCenter().X, 0.07f - toy.Position.Y, footprint.GetCenter().Z);
+                toy.AddChild(blob);
+            }
+
             toy.Position = pos.ToGodot(toy.Position.Y);
             toy.RotateY(_rng.NextSingle() * Mathf.Tau);
             parent.AddChild(toy);

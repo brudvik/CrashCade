@@ -50,11 +50,40 @@ public partial class Playroom
         NoShadows(root);
     }
 
+    /// <summary>A window pane with an evening sky: orange low down, pink and violet higher up.</summary>
+    private static ShaderMaterial SunsetPane()
+    {
+        var material = new ShaderMaterial
+        {
+            Shader = new Shader
+            {
+                Code = """
+                    shader_type spatial;
+                    render_mode unshaded, fog_disabled;
+
+                    void fragment() {
+                        float y = 1.0 - UV.y;
+                        vec3 c = mix(vec3(1.0, 0.62, 0.28), vec3(0.95, 0.5, 0.55), smoothstep(0.15, 0.6, y));
+                        c = mix(c, vec3(0.45, 0.4, 0.75), smoothstep(0.55, 1.0, y));
+                        // The sun going down behind the sill.
+                        float sun = 1.0 - smoothstep(0.1, 0.13, length((UV - vec2(0.3, 0.88)) * vec2(1.0, 1.3)));
+                        ALBEDO = mix(c, vec3(1.0, 0.92, 0.6), sun) * 1.25;
+                    }
+                    """,
+            },
+        };
+        return material;
+    }
+
     /// <summary>Haze in the distance (nothing near the cars is touched, so the view from above stays crisp) and the sky for the garden.</summary>
-    public void ApplyAtmosphere(Godot.Environment environment)
+    public void ApplyAtmosphere(Godot.Environment environment, Daylight light = Daylight.Day)
     {
         bool outdoors = _theme == TrackTheme.Sandbox;
-        Color haze = _theme switch
+        bool night = light == Daylight.Night;
+        bool evening = light == Daylight.Evening;
+        Color haze = night ? (outdoors ? new Color(0.06f, 0.08f, 0.2f) : new Color(0.07f, 0.07f, 0.16f))
+            : evening ? (outdoors ? new Color(0.98f, 0.76f, 0.66f) : new Color(0.9f, 0.74f, 0.7f))
+            : _theme switch
         {
             TrackTheme.Sandbox => new Color(0.8f, 0.9f, 1f),
             TrackTheme.Kitchen => new Color(0.97f, 0.93f, 0.84f),
@@ -76,18 +105,15 @@ public partial class Playroom
         if (outdoors)
         {
             environment.BackgroundMode = Godot.Environment.BGMode.Sky;
-            environment.Sky ??= new Sky
+            environment.Sky ??= new Sky { SkyMaterial = new ProceduralSkyMaterial { SkyCurve = 0.12f, SunAngleMax = 12f } };
+            if (environment.Sky.SkyMaterial is ProceduralSkyMaterial sky)
             {
-                SkyMaterial = new ProceduralSkyMaterial
-                {
-                    SkyTopColor = new Color(0.3f, 0.56f, 0.95f),
-                    SkyHorizonColor = new Color(0.78f, 0.89f, 1f),
-                    SkyCurve = 0.12f,
-                    GroundBottomColor = new Color(0.36f, 0.62f, 0.3f),
-                    GroundHorizonColor = new Color(0.78f, 0.89f, 1f),
-                    SunAngleMax = 12f,
-                },
-            };
+                sky.SkyTopColor = night ? new Color(0.02f, 0.03f, 0.1f) : evening ? new Color(0.3f, 0.32f, 0.68f) : new Color(0.3f, 0.56f, 0.95f);
+                sky.SkyHorizonColor = night ? new Color(0.08f, 0.1f, 0.24f) : evening ? new Color(1f, 0.6f, 0.4f) : new Color(0.78f, 0.89f, 1f);
+                sky.GroundBottomColor = night ? new Color(0.03f, 0.06f, 0.05f) : evening ? new Color(0.3f, 0.4f, 0.22f) : new Color(0.36f, 0.62f, 0.3f);
+                sky.GroundHorizonColor = sky.SkyHorizonColor;
+                sky.SunAngleMax = night ? 0f : 12f;
+            }
         }
         else
         {
@@ -131,7 +157,10 @@ public partial class Playroom
         root.AddChild(Mesh(new BoxMesh { Size = new Vector3(1.4f, 5f, 2f * hz) }, board, c + new Vector3(-hx + 0.7f, 2.5f, 0)));
         root.AddChild(Mesh(new BoxMesh { Size = new Vector3(1.4f, 5f, 2f * hz) }, board, c + new Vector3(hx - 0.7f, 2.5f, 0)));
 
-        root.AddChild(Mesh(new PlaneMesh { Size = new Vector2(2f * hx + 2f * t, 2f * hz + 2f * t) }, Toon.Unshaded(new Color(0.93f, 0.9f, 0.86f)), c + new Vector3(0, h, 0), new Vector3(180, 0, 0)));
+        MeshInstance3D ceiling = Mesh(new PlaneMesh { Size = new Vector2(2f * hx + 2f * t, 2f * hz + 2f * t) }, Toon.Unshaded(new Color(0.93f, 0.9f, 0.86f)), c + new Vector3(0, h, 0), new Vector3(180, 0, 0));
+        root.AddChild(ceiling);
+        NightSwap(ceiling, Toon.Unshaded(new Color(0.16f, 0.16f, 0.3f)));
+        EveningSwap(ceiling, Toon.Unshaded(new Color(0.78f, 0.62f, 0.6f)));
     }
 
     /// <summary>
@@ -174,7 +203,20 @@ public partial class Playroom
     private void Window(Node3D at, float width, float height, float sill, Color curtain, bool frosted = false)
     {
         var frame = Toon.Material(new Color(0.97f, 0.96f, 0.92f), 0.5f);
-        at.AddChild(Mesh(new QuadMesh { Size = new Vector2(width, height) }, Toon.Glow(frosted ? new Color(0.92f, 0.96f, 0.98f) : new Color(0.72f, 0.88f, 1f), frosted ? 0.9f : 1.15f), new Vector3(0, sill + height / 2f, 0.4f)));
+        MeshInstance3D pane = Mesh(new QuadMesh { Size = new Vector2(width, height) }, Toon.Glow(frosted ? new Color(0.92f, 0.96f, 0.98f) : new Color(0.72f, 0.88f, 1f), frosted ? 0.9f : 1.15f), new Vector3(0, sill + height / 2f, 0.4f));
+        at.AddChild(pane);
+        NightSwap(pane, Toon.Glow(new Color(0.1f, 0.14f, 0.35f), 0.8f));
+        // Sunset in the window in the evening.
+        EveningSwap(pane, frosted ? Toon.Glow(new Color(1f, 0.82f, 0.68f), 0.9f) : SunsetPane());
+        AddShaft(at, width, height, sill, frosted);
+        if (!frosted)
+        {
+            // The moon in the window at night.
+            MeshInstance3D moon = Mesh(new CylinderMesh { TopRadius = width * 0.13f, BottomRadius = width * 0.13f, Height = 0.2f }, Toon.Glow(new Color(1f, 0.96f, 0.8f), 2f),
+                new Vector3(width * 0.22f, sill + height * 0.72f, 0.6f), new Vector3(90, 0, 0));
+            at.AddChild(moon);
+            NightOnly(moon);
+        }
         Box(at, new Vector3(width + 6f, 3f, 3f), frame, new Vector3(0, sill + height + 1.5f, 1.5f));
         Box(at, new Vector3(width + 10f, 2.4f, 7f), frame, new Vector3(0, sill - 1.2f, 3.5f));
         foreach (float side in new[] { -1f, 1f }) Box(at, new Vector3(3f, height, 3f), frame, new Vector3(side * (width / 2f + 1.5f), sill + height / 2f, 1.5f));
@@ -204,7 +246,9 @@ public partial class Playroom
         const float width = 30f;
         const float height = 66f;
         var frame = Toon.Material(new Color(0.97f, 0.96f, 0.92f), 0.5f);
-        at.AddChild(Mesh(new QuadMesh { Size = new Vector2(width, height) }, Toon.Material(new Color(0.42f, 0.38f, 0.5f), 1f), new Vector3(0, height / 2f, 0.3f)));
+        MeshInstance3D gap = Mesh(new QuadMesh { Size = new Vector2(width, height) }, Toon.Material(new Color(0.42f, 0.38f, 0.5f), 1f), new Vector3(0, height / 2f, 0.3f));
+        at.AddChild(gap);
+        NightSwap(gap, Toon.Glow(new Color(1f, 0.78f, 0.45f), 1.3f));
         Box(at, new Vector3(width + 8f, 4f, 3f), frame, new Vector3(0, height + 2f, 1.5f));
         foreach (float side in new[] { -1f, 1f }) Box(at, new Vector3(4f, height, 3f), frame, new Vector3(side * (width / 2f + 2f), height / 2f, 1.5f));
 
@@ -321,8 +365,11 @@ public partial class Playroom
                     foreach (float bz in new[] { 6f, 13f }) Cylinder(run, 2.6f, 0.6f, Toon.Material(new Color(0.15f, 0.13f, 0.17f), 0.4f), new Vector3(x + bx, 28.2f, bz));
                 }
 
-                // A pot on the stove.
+                // A pot on the stove, steaming.
                 Cylinder(run, 4.6f, 7f, Toon.Paint(new Color(0.9f, 0.3f, 0.25f)), new Vector3(x - 3.5f, 32f, 13f));
+                CpuParticles3D steam = Steam(9f);
+                steam.Position = new Vector3(x - 3.5f, 36f, 13f);
+                run.AddChild(steam);
                 continue;
             }
 
@@ -484,7 +531,9 @@ public partial class Playroom
             {
                 if (y < 100f && MathF.Abs(x) < 70f && x > 0f) continue;
                 Box(house, new Vector3(56f, 50f, 2f), frame, new Vector3(x, y, 61f));
-                house.AddChild(Mesh(new QuadMesh { Size = new Vector2(48f, 42f) }, Toon.Glow(new Color(0.6f, 0.78f, 0.95f), 0.9f), new Vector3(x, y, 62.2f)));
+                MeshInstance3D window = Mesh(new QuadMesh { Size = new Vector2(48f, 42f) }, Toon.Glow(new Color(0.6f, 0.78f, 0.95f), 0.9f), new Vector3(x, y, 62.2f));
+                house.AddChild(window);
+                NightSwap(window, Toon.Glow(new Color(1f, 0.8f, 0.45f), 1.6f));
             }
         }
 
@@ -579,7 +628,7 @@ public partial class Playroom
             ALBEDO = c;
             ROUGHNESS = 0.9;
             // A room is lit from everywhere (window, lamps, bounce): walls in the sun's shadow stay light.
-            EMISSION = c * (toon_ambient(world_normal) + vec3(0.24));
+            EMISSION = c * (toon_ambient(world_normal) + vec3(0.24) * night_tint);
         }
         """;
 

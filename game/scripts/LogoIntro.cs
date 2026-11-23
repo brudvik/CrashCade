@@ -3,13 +3,13 @@ using Godot;
 namespace CrashCade.Game;
 
 /// <summary>
-/// The logo intro at start-up, about six seconds of cartoon mayhem: "CRASH" and "CADE" race in from either side
-/// and collide (crash, flash, shake, an RGB glitch, a zoom punch, confetti, comic
-/// words and sun rays, and the theme song kicks in), the logo wobbles like jelly, the race car drives into the
-/// letters and spins off seeing stars, a shine sweeps over the logo, the credit slides in with confetti cannons
-/// and cheering, and finally a soft fade to the menu.
+/// The logo intro at start-up, about five seconds: the sun rays glow up, "CRASH" and "CADE" race in from either
+/// side and collide (flash, a short shake, confetti, one comic word, and the theme song kicks in), the logo wobbles
+/// like jelly, a shine sweeps over it, the credit writes itself out under soft falling confetti, and then the logo
+/// flies up into the menu's logo while the background fades away and the menu slides in under it
+/// (<see cref="MenuLogo"/>, <see cref="HandingOff"/>). The music is started here, not before.
 /// It waits for the first heavy frames (shader compilation, loading) to pass before it starts, so nothing
-/// stutters. Any key, click or button skips it.
+/// stutters. Any key, click or button skips to the hand-off.
 /// </summary>
 public partial class LogoIntro : CanvasLayer
 {
@@ -31,8 +31,13 @@ public partial class LogoIntro : CanvasLayer
     private ColorRect _glitch = null!;
     private CpuParticles2D _burst = null!;
     private readonly RandomNumberGenerator _rng = new();
-    private SubViewport _carViewport = null!;
-    private CarVisual _car = null!;
+    private Tween? _show;
+
+    /// <summary>Where the menu's logo is on screen: the intro's logo flies there at the end (null: just fade).</summary>
+    public Func<Rect2>? MenuLogo { get; set; }
+
+    /// <summary>The hand-off has begun (its length in seconds): the menu should appear now.</summary>
+    public event Action<float>? HandingOff;
 
     private Vector2 _screen;
     private float _waited;
@@ -80,14 +85,12 @@ public partial class LogoIntro : CanvasLayer
         _flash = new ColorRect { Color = new Color(1, 1, 1, 0), AnchorRight = 1, AnchorBottom = 1, MouseFilter = Control.MouseFilterEnum.Ignore };
         _root.AddChild(_flash);
 
-        BuildCarStudio();
         GameAudio.Instance?.StopMusic();
     }
 
     public override void _Process(double delta)
     {
         float dt = (float)delta;
-        _car.ShowAt(Vector3.Zero, Mathf.Pi, celebrate: false, dt);
         if (!_started)
         {
             // Wait for a few smooth frames (or at most a second and a half) before anything moves.
@@ -114,7 +117,7 @@ public partial class LogoIntro : CanvasLayer
         bool pressed = e is InputEventKey { Pressed: true } or InputEventMouseButton { Pressed: true } or InputEventJoypadButton { Pressed: true };
         if (!pressed || _leaving) return;
         GetViewport().SetInputAsHandled();
-        Leave(0.3f);
+        Leave(0.5f);
     }
 
     // ---------------------------------------------------------------- the show
@@ -126,9 +129,9 @@ public partial class LogoIntro : CanvasLayer
         _stage.PivotOffset = _screen / 2f;
         Vector2 center = _logo.Position + LogoSize / 2f;
 
-        GameAudio.Instance?.IntroWhoosh();
-        SpeedLines();
-        Word("VROOM!", new Vector2(_screen.X * 0.78f, _screen.Y * 0.8f), new Color(0.6f, 1f, 0.45f), 64, -12f, 0.05f);
+        // The rays glow up softly first, then the whoosh.
+        var rays = (ShaderMaterial)_rays.Material;
+        CreateTween().TweenMethod(Callable.From<float>(v => rays.SetShaderParameter("intensity", v)), 0f, 0.35f, 0.6f).SetTrans(Tween.TransitionType.Sine);
 
         // CRASH and CADE race in from either side and meet in the middle.
         float crashHome = _crash.Position.X;
@@ -140,7 +143,13 @@ public partial class LogoIntro : CanvasLayer
         _logo.Modulate = Colors.White;
 
         Tween t = CreateTween();
-        t.TweenInterval(0.1f);
+        _show = t;
+        t.TweenInterval(0.45f);
+        t.TweenCallback(Callable.From(() =>
+        {
+            GameAudio.Instance?.IntroWhoosh();
+            SpeedLines();
+        }));
         t.TweenProperty(_crash, "position:x", crashHome, 0.35f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
         t.Parallel().TweenProperty(_cade, "position:x", cadeHome, 0.35f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
         t.Parallel().TweenProperty(_crash, "rotation_degrees", 0f, 0.35f);
@@ -150,24 +159,20 @@ public partial class LogoIntro : CanvasLayer
         // Jelly wobble.
         t.TweenMethod(Callable.From<float>(Jelly), 0f, 1f, 0.85f);
 
-        // The toy car crashes into the letters and spins off.
-        t.TweenCallback(Callable.From(() => ToyCar(center)));
-        t.TweenInterval(1.25f);
-
         // Shine.
         t.TweenCallback(Callable.From(() => GameAudio.Instance?.IntroShine()));
         t.TweenMethod(Callable.From<float>(v => _shine.SetShaderParameter("shine", v)), -0.4f, 1.8f, 0.7f).SetTrans(Tween.TransitionType.Sine);
 
-        // Credit, confetti cannons and cheering.
-        t.Parallel().TweenCallback(Callable.From(Celebrate)).SetDelay(0.25f);
-        t.Parallel().TweenProperty(_credit, "modulate:a", 1f, 0.5f).SetDelay(0.25f);
-        t.Parallel().TweenProperty(_credit, "position:y", _credit.Position.Y, 0.5f).From(_credit.Position.Y + 34f).SetDelay(0.25f)
-            .SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
+        // The credit writes itself out under falling confetti.
+        _credit.VisibleRatio = 0f;
+        t.Parallel().TweenCallback(Callable.From(ConfettiRain)).SetDelay(0.2f);
+        t.Parallel().TweenProperty(_credit, "modulate:a", 1f, 0.3f).SetDelay(0.25f);
+        t.Parallel().TweenProperty(_credit, "visible_ratio", 1f, 0.75f).SetDelay(0.25f);
 
-        // A breathing hold, then away.
-        t.TweenProperty(_logo, "scale", Vector2.One * 1.03f, 0.95f).SetTrans(Tween.TransitionType.Sine);
-        t.TweenProperty(_logo, "scale", Vector2.One, 0.95f).SetTrans(Tween.TransitionType.Sine);
-        t.TweenCallback(Callable.From(() => Leave(0.7f)));
+        // A breathing hold, then up into the menu.
+        t.TweenProperty(_logo, "scale", Vector2.One * 1.03f, 0.8f).SetTrans(Tween.TransitionType.Sine);
+        t.TweenProperty(_logo, "scale", Vector2.One, 0.7f).SetTrans(Tween.TransitionType.Sine);
+        t.TweenCallback(Callable.From(() => Leave(1.0f)));
     }
 
     /// <summary>CRASH meets CADE.</summary>
@@ -175,17 +180,16 @@ public partial class LogoIntro : CanvasLayer
     {
         GameAudio.Instance?.IntroHit();
         StartMusic();
-        _shake = 1.1f;
-        Flash(0.55f);
-        Glitch(1f);
-        Punch(1.07f);
+        _shake = 0.8f;
+        Flash(0.45f);
+        Glitch(0.5f);
+        Punch(1.05f);
         _burst.Position = center;
         _burst.Restart();
         _burst.Emitting = true;
-        Word(Loc.T("KRASJ!"), center + new Vector2(-330f, -230f), new Color(1f, 0.85f, 0.2f), 96, -14f, 0f);
-        Word("BOOM!", center + new Vector2(360f, 200f), new Color(1f, 0.45f, 0.75f), 80, 12f, 0.12f);
+        Word(Loc.T("KRASJ!"), center + new Vector2(-330f, -230f), new Color(1f, 0.85f, 0.2f), 88, -14f, 0f);
         var rays = (ShaderMaterial)_rays.Material;
-        CreateTween().TweenMethod(Callable.From<float>(v => rays.SetShaderParameter("intensity", v)), 0f, 1f, 0.5f)
+        CreateTween().TweenMethod(Callable.From<float>(v => rays.SetShaderParameter("intensity", v)), 0.35f, 1f, 0.5f)
             .SetTrans(Tween.TransitionType.Expo).SetEase(Tween.EaseType.Out);
     }
 
@@ -196,45 +200,31 @@ public partial class LogoIntro : CanvasLayer
         _logo.Scale = new Vector2(1f + f, 1f - f);
     }
 
-    /// <summary>A little cartoon car races in from the right, bonks into the letters and spins away seeing stars.</summary>
-    private void ToyCar(Vector2 center)
+    /// <summary>Confetti drifting down from the top of the screen.</summary>
+    private void ConfettiRain()
     {
-        Control car = CarSprite();
-        _stage.AddChild(car);
-        // The car's nose (its left edge) bumps into the end of "CADE".
-        Vector2 hit = center + new Vector2(LogoSize.X * 0.36f, 20f);
-        Vector2 parked = hit - new Vector2(0f, car.Size.Y / 2f);
-        car.Position = new Vector2(_screen.X + 60f, parked.Y);
-
-        Tween t = car.CreateTween();
-        t.TweenProperty(car, "position:x", parked.X, 0.45f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
-        t.TweenCallback(Callable.From(() =>
+        var rain = new CpuParticles2D
         {
-            GameAudio.Instance?.IntroBonk();
-            _shake = Mathf.Max(_shake, 0.55f);
-            Glitch(0.5f);
-            Punch(1.03f);
-            Word("BONK!", hit + new Vector2(40f, -150f), new Color(0.45f, 0.9f, 1f), 80, 10f, 0f);
-            CreateTween().TweenMethod(Callable.From<float>(Jelly), 0.25f, 1f, 0.5f);
-            car.GetNode<Control>("Stars").Visible = true;
-        }));
-        t.TweenProperty(car, "position", parked + new Vector2(_screen.X * 0.22f, _screen.Y * 0.42f), 1.15f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
-        t.Parallel().TweenProperty(car, "rotation_degrees", 720f, 1.15f).SetEase(Tween.EaseType.Out);
-        t.Parallel().TweenProperty(car, "modulate:a", 0f, 0.35f).SetDelay(0.8f);
-        t.TweenCallback(Callable.From(car.QueueFree));
-    }
-
-    private void Celebrate()
-    {
-        GameAudio.Instance?.Cheer();
-        Word(Loc.T("JIPPI!"), new Vector2(_screen.X * 0.78f, _screen.Y * 0.2f), new Color(1f, 0.85f, 0.2f), 70, 10f, 0.1f);
-        foreach (bool left in new[] { true, false })
-        {
-            CpuParticles2D cannon = Cannon(left);
-            cannon.Position = new Vector2(left ? 40f : _screen.X - 40f, _screen.Y + 20f);
-            _stage.AddChild(cannon);
-            cannon.Emitting = true;
-        }
+            OneShot = true,
+            Explosiveness = 0.7f,
+            Amount = 90,
+            Lifetime = 3f,
+            Direction = Vector2.Down,
+            Spread = 25f,
+            InitialVelocityMin = 60f,
+            InitialVelocityMax = 220f,
+            Gravity = new Vector2(0, 160f),
+            AngularVelocityMin = -360f,
+            AngularVelocityMax = 360f,
+            ScaleAmountMin = 6f,
+            ScaleAmountMax = 11f,
+            ColorRamp = ConfettiColors(),
+            EmissionShape = CpuParticles2D.EmissionShapeEnum.Rectangle,
+            EmissionRectExtents = new Vector2(_screen.X / 2f, 10f),
+            Position = new Vector2(_screen.X / 2f, -20f),
+        };
+        _stage.AddChild(rain);
+        rain.Emitting = true;
     }
 
     private void StartMusic()
@@ -244,16 +234,59 @@ public partial class LogoIntro : CanvasLayer
         GameAudio.Instance?.StartMusic();
     }
 
+    /// <summary>
+    /// The hand-off: the background, words and credit fade away while the logo flies up and shrinks into the
+    /// menu's logo (rotation and all); the menu appears under it. Without a menu logo it just fades.
+    /// </summary>
     private void Leave(float duration)
     {
         if (_leaving) return;
         _leaving = true;
         StartMusic();
+        _show?.Kill();
+        if (!_started)
+        {
+            // Skipped before it began: put the logo in place so it can fly from the middle.
+            _started = true;
+            _screen = GetViewport().GetVisibleRect().Size;
+            _logo.Modulate = Colors.White;
+        }
 
-        Tween fade = CreateTween();
-        fade.TweenProperty(_root, "modulate:a", 0f, duration).SetTrans(Tween.TransitionType.Sine);
-        fade.Parallel().TweenProperty(_logo, "scale", _logo.Scale * 1.12f, duration).SetTrans(Tween.TransitionType.Sine);
-        fade.TweenCallback(Callable.From(QueueFree));
+        _shake = 0f;
+        _stage.Scale = Vector2.One;
+        _shine.SetShaderParameter("shine", -1f);
+        HandingOff?.Invoke(duration);
+
+        Tween fade = CreateTween().SetParallel();
+        fade.TweenProperty(_rays, "modulate:a", 0f, duration * 0.8f).SetTrans(Tween.TransitionType.Sine);
+        fade.TweenProperty(_credit, "modulate:a", 0f, duration * 0.4f);
+        foreach (Node child in _stage.GetChildren())
+        {
+            if (child is Control c && c != _logo && c != _credit) fade.TweenProperty(c, "modulate:a", 0f, duration * 0.4f);
+        }
+
+        if (MenuLogo?.Invoke() is { } target && target.Size.X > 1f)
+        {
+            // The menu draws its logo kept in proportion, centred in its box.
+            float scale = MathF.Min(target.Size.Y / LogoSize.Y, target.Size.X / LogoSize.X);
+            Vector2 from = _logo.Position;
+            Vector2 to = target.GetCenter() - LogoSize / 2f;
+            fade.TweenMethod(Callable.From<float>(k =>
+            {
+                // An arc: up first, then across, so it doesn't slide in a flat line.
+                float e = k * k * (3f - 2f * k);
+                Vector2 straight = from.Lerp(to, e);
+                _logo.Position = straight + new Vector2(0f, -MathF.Sin(e * MathF.PI) * 40f);
+            }), 0f, 1f, duration);
+            fade.TweenProperty(_logo, "scale", Vector2.One * scale, duration).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.InOut);
+            fade.TweenProperty(_logo, "rotation_degrees", -2f, duration).SetTrans(Tween.TransitionType.Sine);
+            fade.Chain().TweenCallback(Callable.From(QueueFree));
+        }
+        else
+        {
+            fade.TweenProperty(_root, "modulate:a", 0f, duration).SetTrans(Tween.TransitionType.Sine);
+            fade.Chain().TweenCallback(Callable.From(QueueFree));
+        }
     }
 
     // ---------------------------------------------------------------- effects
@@ -371,71 +404,6 @@ public partial class LogoIntro : CanvasLayer
         return half;
     }
 
-    /// <summary>
-    /// The same car as in the race (face, toon shading, outline), rendered in its own little 3D world with a
-    /// transparent background, so the intro can throw it around as a picture. Built at once, so its shaders
-    /// compile while the intro waits for smooth frames.
-    /// </summary>
-    private void BuildCarStudio()
-    {
-        _carViewport = new SubViewport
-        {
-            Size = new Vector2I(420, 300),
-            TransparentBg = true,
-            OwnWorld3D = true,
-            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
-        };
-        AddChild(_carViewport);
-
-        _carViewport.AddChild(new WorldEnvironment
-        {
-            Environment = new Godot.Environment
-            {
-                BackgroundMode = Godot.Environment.BGMode.ClearColor,
-                AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                AmbientLightColor = new Color(0.72f, 0.76f, 0.95f),
-                AmbientLightEnergy = 0.3f,
-            },
-        });
-        _carViewport.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-50, -32, 0), LightEnergy = 0.8f, LightColor = new Color(1f, 0.95f, 0.86f) });
-
-        _car = new CarVisual { Name = "IntroCar" };
-        _carViewport.AddChild(_car);
-        _car.Build(Palette.Car(0), "");
-
-        var camera = new Camera3D { Fov = 32f, Current = true };
-        _carViewport.AddChild(camera);
-        camera.LookAtFromPosition(new Vector3(-1.7f, 3.0f, 4.6f), new Vector3(0, 0.75f, 0), Vector3.Up);
-        camera.AddChild(Toon.CreateOutlinePass());
-    }
-
-    /// <summary>The race car as a picture, with stars to show once it has bonked into the logo.</summary>
-    private Control CarSprite()
-    {
-        var size = new Vector2(_carViewport.Size.X, _carViewport.Size.Y) * 0.9f;
-        var car = new Control { Size = size, PivotOffset = size / 2f, MouseFilter = Control.MouseFilterEnum.Ignore };
-        car.AddChild(new TextureRect
-        {
-            Texture = _carViewport.GetTexture(),
-            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-            StretchMode = TextureRect.StretchModeEnum.Scale,
-            Size = size,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        });
-
-        var stars = new Label
-        {
-            Name = "Stars",
-            Text = "★ ★ ★",
-            Position = new Vector2(size.X * 0.3f, -10f),
-            LabelSettings = UiTheme.Shout(40, new Color(1f, 0.9f, 0.3f)),
-            Visible = false,
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        car.AddChild(stars);
-        return car;
-    }
-
     private static Gradient ConfettiColors()
     {
         var colors = new Gradient();
@@ -470,28 +438,6 @@ public partial class LogoIntro : CanvasLayer
         EmissionRectExtents = new Vector2(120f, 120f),
     };
 
-    /// <summary>A confetti cannon in a bottom corner, firing up and inwards.</summary>
-    private static CpuParticles2D Cannon(bool left) => new()
-    {
-        Emitting = false,
-        OneShot = true,
-        Explosiveness = 0.85f,
-        Amount = 140,
-        Lifetime = 2.2f,
-        Direction = new Vector2(left ? 0.45f : -0.45f, -1f),
-        Spread = 16f,
-        InitialVelocityMin = 900f,
-        InitialVelocityMax = 1500f,
-        Gravity = new Vector2(0, 980f),
-        DampingMin = 60f,
-        DampingMax = 160f,
-        AngularVelocityMin = -720f,
-        AngularVelocityMax = 720f,
-        ScaleAmountMin = 7f,
-        ScaleAmountMax = 14f,
-        ColorRamp = ConfettiColors(),
-    };
-
     // ---------------------------------------------------------------- shaders
 
     private const string RaysShader = """
@@ -513,7 +459,8 @@ public partial class LogoIntro : CanvasLayer
             vec3 c = mix(base, ray, stripe * intensity * (1.0 - smoothstep(0.1, 0.9, r) * 0.5));
             c += glow * (1.0 - smoothstep(0.0, 0.42, r)) * 0.35 * intensity;
             c *= 1.0 - smoothstep(0.45, 1.1, r) * 0.55;
-            COLOR = vec4(c, 1.0);
+            // Keeps the node's modulate alpha, so the hand-off can fade the background away.
+            COLOR = vec4(c, COLOR.a);
         }
         """;
 

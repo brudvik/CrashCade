@@ -126,6 +126,8 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   (`game/assets/music/ka-brudvik-crashcade-theme.mp3`, "CrashCade Theme" by Kjell Arne Brudvik), with the old
   synth loop as fallback. `GameAudio` plays them (buses Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
 - Logo and icon: `game/assets/logo` (menu logo, start-up `LogoIntro`, boot splash, window/exe icon). `--no-intro` skips the intro.
+  The music is not started by `GameAudio`: the intro starts it on the impact (Main starts it when there is no
+  intro). The intro ends by flying its logo into the menu's (`MainMenu.LogoRect`, `HoldForIntro`/`Reveal`).
 - Test flags also include `--lang en|no` (UI language without saving it), `--settings-tab N` (open settings on start), `--howto`, `--trophies`, `--open-pause` (open those panels), `--tuning` (tuning panel outside the editor), `--seed N` (offline train/ball schedule, to reproduce a situation), `--autodrift` (autopilot drifts through corners), `--hold-boosts` (autopilot keeps its boosts and gifts, to see the HUD fill up), `--gift bubble|butter|bouncer|…` (offline: every car gets that gift now and then), `--laps N` (offline), `--rotten-egg` (offline: you and a bot wear the rotten egg), `--crash-test`
   (a bot T-bones you after the start), `--screenshot-interval S`, `--perf` (frame times, printed every 10 s —
   printing to the console every second caused the very stutter it measured), and `--no-fx/--no-skids/
@@ -135,7 +137,41 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   `GameInput.CycleCamera` = C / R3 in a race, saved): `FollowCamera.Follow`. Behind follows the direction of travel
   (a spin doesn't whirl it) and goes low in tunnels and under overpasses (`Main.UnderpassBlend`); Driver hides the
   own car. Closer views shrink comic words (`Effects.WordScale`) and name labels (`CarVisual.LabelScale`).
-  `--camera above|behind|driver` picks one for a test run.
+  `--camera above|behind|driver` picks one for a test run. The HUD shows the three cameras under the minimap
+  (`Hud.SetCamera`, clickable). The driver's view has a rear-view mirror (`RearMirror`: a second camera into a
+  small `SubViewport`, shown flipped; renders only while shown). Floating text (comic words, names) is made with
+  `RearMirror.WithTwin`: the normal label on `TextLayer` for the main camera, a mirrored twin on `MirrorTextLayer`
+  that the mirror turns to face itself, so words read the right way in the mirror. Each camera has its own outline
+  pass on its own layer (`Toon.MainOutlineLayer`/`MirrorOutlineLayer`): a full-screen pass seen by both cameras
+  inked the main view twice. Comic words also shrink in a full field (`Effects.WordScale`, 8 cars = 0.7).
+- Rocket start (`StartLine`, sim): throttle down from 0.15 s before "GO" to 0.3 s after gives a 0.9 s boost
+  (`CarEvents.RocketStart`); held through the countdown it only revs (`CarVisual.Revving`). Bots get one by chance
+  (more for harder bots). Runs only for simulated cars (online: own car here, bots on the host).
+- Snapshots stamp each car with the tick of the game that drives it (16 bits; the player's send sequence, or the
+  host's tick for bots), and every remote car has its own render clock (`SnapshotBuffer.RenderTick`): updates that
+  reach the host unevenly no longer make cars jump and stall.
+- Feel: drift dust in the theme's colour (`CarVisual.DustColor`), rail-scrape sparks and landing ink
+  (`Effects.Scrape/Landing`), stacked boosts burn bigger, rolling sound per surface (`RoadSound`: deck, slick,
+  sticky, sand, tunnel echo, water) and engine pitch per class. Finish: the winner's name (`Hud.WinnerBanner`) and,
+  offline, 0.9 s of slow motion (`Engine.TimeScale`). Podium: third, second, first hop up in turn
+  (`RaceVisuals.PodiumTime`), the winner toots, the last car gets the rotten egg thrown at it. HUD: seconds to the
+  car ahead/behind (`Hud.UpdateGaps`), arrows/marks for balls and magnets coming at you (`ThreatArrows`). Menu ↔
+  race go through an iris wipe (`TransitionWipe`).
+- Look polish: the ink pass (`Toon.OutlineShader`) takes a deep shade of what it outlines (`hint_screen_texture`),
+  gets thicker near the camera and thinner far off, and adds lighter inner lines at strong colour changes; toon
+  `light()` puts halftone dots in sun shadow (global `toon_halftone`, 0 on low graphics); glossy paint has a sky
+  streak (`sheen`, `toon_sheen`); floors/water get `toon_fresnel` shine and SSR on high. `Toon.Blob` puts soft
+  patches under toys (`PlaceToy`), gift boxes and spectators; `TrackBuilder.RailShade` darkens the foot of the rails.
+  Tilt-shift from above (`FollowCamera.TiltShift`, DOF on the camera's own attributes; off on menu/podium because
+  labels write no depth, `--no-tiltshift`). `PlayroomLight.cs`: window light shafts with dust and a floor patch
+  (angle/colour per light), sunset panes (`EveningSwap`), steam from pots, `Grade` per theme → `ScreenGrade`
+  (canvas layer 0, multiply tint + vignette) and environment saturation/contrast. `Ambience`: dust motes, flour,
+  soap bubbles, butterflies/leaves, fireflies at night, following `FollowCamera.Focus`.
+- Evening: `TimeOfDay.Evening` (appended; Random = 25 % night, 20 % evening) resolves per race to `Daylight`
+  (`World.Light`, a byte in RaceStart; `World.Night` reads it). `Main.ApplyLight`: low orange sun (long shadows),
+  warm `night_tint`, sunset sky in the garden, car lights on. `--evening` for a test run.
+- Boost reminder (`Hud.RemindOfBoosts`): boosts held 9 s (5 s with a full store) blink the boost slots; a full
+  store sends a wave over gift and boost slots (each to 1.5× and back).
 - Beyond the play area (`PlayroomRoom.cs`, for the low cameras): indoor themes stand in a room `RoomMargin` (175 m)
   past the track's bounds, ~×30 real size (walls with a world-space pattern shader, skirting, ceiling, window,
   door, furniture per theme: bed/bookshelf/sofa, counter/stove/fridge/table, basin/mirror/toilet/towel); the
@@ -195,7 +231,7 @@ Friends play remotely, and the game must not depend on servers the author runs.
 - MVP netcode: each client is authoritative for its own car; the host owns the `Race` (phases, laps, results, later power-ups).
   Remote cars are interpolated ~100 ms behind. Sends are 60 Hz; the render clock is corrected gently
   (see `RaceClient.AdvanceRenderClock`) — aggressive correction caused visible stutter.
-- Bump `Protocol.Version` whenever a message layout changes (now 13).
+- Bump `Protocol.Version` whenever a message layout changes (now 15).
 - Compact wire format: a car state is 21 bytes of fixed point (`Codec.WriteCarState`: position 1/32 m in int16, so
   coordinates must stay within ±1024 m; timers in 25 ms bytes; a second flags byte for horn/magnet/ink/shrink). Snapshots
   carry finish times, stats and scores only when they changed or every 20 ticks (`RaceServer.BroadcastSnapshot`).
@@ -209,9 +245,22 @@ Friends play remotely, and the game must not depend on servers the author runs.
   the thrower gets the style points. The soap bubble (`CarState.BubbleTime`, a flag on the wire) takes the next spin:
   marbles, butter, balls and the beach ball check `PopBubble`, local car knocks are undone by `World.Absorb`, and
   `HitEffect.ApplyTo` pops it for knocks from other players. Car height (jumps) travels in `CarState`.
-- Car looks (`CarLook`: palette colour + `HatKind`, both bytes, only append hats): chosen in the menu and sent in
-  `Hello`; the host keeps the wanted colour if it is free, else the lowest free one, and sends looks in `Lobby` and
-  `RaceStart` (`RaceCar.Look`). Bots get a fixed hat each (`CarLook.BotHat`). Hats are built in `CarHats`.
+- Car looks (`CarLook`: palette colour, `HatKind`, `PaintPattern`, `StickerKind`, `WheelStyle` and `CarClass`, one
+  byte each via `Codec.WriteLook/ReadLook`, only append to the enums): colour and hat in the menu, the rest in the
+  garage (`GaragePanel`; parts in `CarParts`: pattern shader, sticker meshes, wheel styles), sent in `Hello`; the host keeps the wanted colour if it is free, else the lowest free one, and sends looks in `Lobby` and
+  `RaceStart` (`RaceCar.Look`). Bots get a fixed look each (`CarLook.ForBot`). Hats are built in `CarHats`.
+  Garage parts not listed in `Unlocks` (game/scripts/Trophies.cs) are free; the rest open with trophies
+  (`ClientSettings.Look` drops locked parts).
+- Car classes (`CarClasses.Apply(shared, class)`): Allround uses the host's `CarParams` itself (live tuning still
+  works), Light/Bully/Drifter a scaled copy (`CarParams.Mass` feeds `CarCollision.Mass`). Every game builds each car's
+  params from its look, so only the shared params go on the wire. `CarClassTests` keeps lap times within ±5 % per
+  track and ±2 % on average — retune the multipliers if car physics change.
+- Night races: the host's `TimeOfDay` (Day/Night/Random 25 % from the race seed, `TimeOfDayRules`) sets
+  `World.Night`, sent in `RaceStart`. Looks only: `Main.ApplyNight` sets the global shader uniform `night_tint`
+  (declared in project.godot, multiplies `toon_ambient`), moonlight, dark haze/sky; `Playroom.SetNight` switches
+  `PlayroomNight.cs` (fairy lights on the rails, lamps, glow stars, moon/stars) and window materials; cars get head-
+  and tail-lights (`CarVisual.SetNight`). Toon `light()` scales shadow fill and rim by a lamp's attenuation — without
+  that, lamps tinted whole clustered-render tiles (blocky patches). `--night` (offline), `--garage` open them.
 - Car-on-car knocks (`CarCollision`): attacker/victim, where the victim was hit (bump/skid, rear push, side spin,
   PIT on a rear corner, head-on), boost counts as extra mass, protection after a spin, wall graze vs slam.
   Online the **attacker decides**: only the attacker sees the victim as it was before the hit, so its `World`
@@ -232,4 +281,5 @@ Friends play remotely, and the game must not depend on servers the author runs.
 6. Expansion (0.9.0): horn, new gifts (magnet, ink, shrink ray), Bathroom theme, smaller snapshots,
    graphics quality setting, crash log
 7. Crossing tracks and the sandbox (0.10.0): generator v2 figure-8s and loops-in-loops with overpasses, tunnel,
-   sand castles, digger, water channel, sand bucket; camera from behind and from the driver's seat ← **now**: playtest these
+   sand castles, digger, water channel, sand bucket; camera from behind and from the driver's seat
+8. Night races, car classes and the garage (0.11.0) ← **now**: playtest these ← **now**: playtest these

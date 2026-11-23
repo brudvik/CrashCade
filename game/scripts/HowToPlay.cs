@@ -82,6 +82,7 @@ public partial class HowToPlay : CanvasLayer
             Loc.T("Badet: hold deg på tannbørsten over badevannet. Såpe er glatt!"),
             Loc.T("Badet: pass deg for sluket og dusjen!"),
             Loc.T("Sandkassa: hopp over vannet, kjør gjennom tunnelen og pass deg for gravemaskinen!"),
+            Loc.T("Velg bilklasse og utseende i garasjen. Om natta lyser lyktene opp veien."),
             Loc.T("Egget på kjøkkenet knuses: pass deg for plommen!"));
         Section(left, "Poeng", new Color(0.6f, 1f, 0.45f),
             Loc.T("Du får poeng for plassen din, for hopp, gaver og for å dulte andre."),

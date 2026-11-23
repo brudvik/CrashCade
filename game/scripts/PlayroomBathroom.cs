@@ -339,8 +339,9 @@ public partial class Playroom
             float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
             c = mix(grout, c, step(0.035, edge));
             ALBEDO = c;
-            ROUGHNESS = 0.3;
-            EMISSION = c * toon_ambient(vec3(0.0, 1.0, 0.0));
+            // Glazed tiles: glossy (screen-space reflections on high) and a sheen at low angles.
+            ROUGHNESS = step(0.035, edge) * 0.12 + 0.2 * (1.0 - step(0.035, edge));
+            EMISSION = c * toon_ambient(vec3(0.0, 1.0, 0.0)) + vec3(0.85, 0.93, 1.0) * toon_fresnel(NORMAL, VIEW) * 0.35 * night_tint;
         }
         """;
 

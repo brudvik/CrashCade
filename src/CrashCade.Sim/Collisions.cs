@@ -168,7 +168,7 @@ public static class CarCollision
     }
 
     private static float Mass(in CarState s, CarParams p) =>
-        (1f + (s.BoostTime > 0f ? p.BoostMassBonus : 0f)) * (s.ShrinkTime > 0f ? p.ShrinkMass : 1f);
+        (p.Mass + (s.BoostTime > 0f ? p.BoostMassBonus : 0f)) * (s.ShrinkTime > 0f ? p.ShrinkMass : 1f);
 
     private static void AttackerLoss(ref CarState s, CarParams p, Vector2 velocityBefore, Vector2 towardsVictim)
     {

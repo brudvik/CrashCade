@@ -155,7 +155,7 @@ public class KitchenTests
     [InlineData(BotDifficulty.Hard)]
     public void Bots_get_round_the_kitchen_and_rarely_fall_in(BotDifficulty difficulty)
     {
-        var race = new Race(TrackLayouts.Kitchen(), new RaceSettings { Laps = 2, CountdownSeconds = 0.1f }, seed: 4);
+        var race = new Race(TrackLayouts.Kitchen(), new RaceSettings { Laps = 2, CountdownSeconds = 0.1f, FinishGraceSeconds = 120f }, seed: 4);
         for (int i = 0; i < 4; i++) race.AddCar($"Bot{i}", new CarParams(), isBot: true, BotRoster.Profiles[i % BotRoster.Count], BotSkill.For(difficulty));
 
         int falls = 0;

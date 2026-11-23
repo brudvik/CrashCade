@@ -187,7 +187,7 @@ public class TrackGeneratorTests
         {
             Track track = TrackGenerator.Generate(theme, seed);
             string id = track.Code.ToString();
-            var race = new Race(track, new RaceSettings { Laps = 2, CountdownSeconds = 0.1f }, seed: (int)seed);
+            var race = new Race(track, new RaceSettings { Laps = 2, CountdownSeconds = 0.1f, FinishGraceSeconds = 120f }, seed: (int)seed);
             for (int i = 0; i < 4; i++) race.AddCar($"Bot{i}", new CarParams(), isBot: true, BotRoster.Profiles[i % BotRoster.Count], BotSkill.For(difficulty));
 
             int fell = 0;

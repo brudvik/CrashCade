@@ -22,6 +22,7 @@ public partial class Main : Node3D
     private PauseMenu? _pauseMenu;
     private HowToPlay? _howTo;
     private TrophyPanel? _trophyPanel;
+    private GaragePanel? _garagePanel;
     private bool _menuWasVisible;
     private bool _lobbyWasVisible;
     private bool _pauseOpenedForTest;
@@ -56,6 +57,10 @@ public partial class Main : Node3D
     private RacePhase? _statsPhase;
     private FollowCamera _camera = null!;
     private Hud _hud = null!;
+    private RearMirror _mirror = null!;
+    private ScreenGrade _grade = null!;
+    private Ambience _ambience = null!;
+    private TransitionWipe _wipe = null!;
     private TuningPanel _tuning = null!;
     private MainMenu _menu = null!;
     private LobbyPanel _lobby = null!;
@@ -106,6 +111,10 @@ public partial class Main : Node3D
 
         AddChild(CreateEnvironment());
         AddChild(CreateSun());
+        _grade = new ScreenGrade { Name = "Grade" };
+        AddChild(_grade);
+        _ambience = new Ambience { Name = "Ambience" };
+        AddChild(_ambience);
         ShowTrack(SelectedTracks().Next);
 
         _effects = new Effects { Name = "Effects" };
@@ -124,6 +133,21 @@ public partial class Main : Node3D
         _visuals.Impact += _audio.Impact;
         _visuals.Splashed += _audio.Splash;
         _visuals.BubblePopped += at => _audio.Pop(at);
+        _visuals.PodiumLanded += (place, at, car) =>
+        {
+            _audio.Click();
+            _effects.Confetti(at + new Vector3(0, 0.5f, 0), place == 1 ? 90 : 30);
+            if (place != 1) return;
+            // The winner toots its own horn.
+            int variant = Horns.VariantFor(car.Look.Hat);
+            _audio.CarHorn(at, variant, local: true);
+            _effects.Word(at + new Vector3(0, 2.6f, 0), Loc.T(Horns.Word(variant)), Palette.Car(car.Look.Color).Lightened(0.35f), 1.1f);
+        };
+        _visuals.EggSplat += at =>
+        {
+            _audio.Splat(at);
+            _effects.Word(at + new Vector3(0, 1.4f, 0), Loc.T("SPLÆSJ!"), new Color(0.75f, 0.85f, 0.3f), 1.3f);
+        };
 
         _speedLines = new SpeedLines { Name = "SpeedLines" };
         AddChild(_speedLines);
@@ -163,11 +187,23 @@ public partial class Main : Node3D
         ApplySettings();
         _menu.FocusDefault();
         if (int.TryParse(ArgValue("--settings-tab"), out int settingsTab)) OpenSettings(settingsTab);
-        bool skipIntro = HasArg("--no-intro") || HasArg("--howto") || HasArg("--trophies") || HasArg("--offline") || HasArg("--host") || HasArg("--autopilot") || ArgValue("--join") != null
+        bool skipIntro = HasArg("--no-intro") || HasArg("--howto") || HasArg("--trophies") || HasArg("--garage") || HasArg("--offline") || HasArg("--host") || HasArg("--autopilot") || ArgValue("--join") != null
             || ArgValue("--settings-tab") != null || DisplayServer.GetName() == "headless";
-        if (!skipIntro) AddChild(new LogoIntro { Name = "Intro" });
+        if (skipIntro)
+        {
+            _audio.StartMusic();
+        }
+        else
+        {
+            // The intro's logo flies up into the menu's, and the menu fades in under it.
+            _menu.HoldForIntro();
+            var intro = new LogoIntro { Name = "Intro", MenuLogo = () => _menu.LogoRect };
+            intro.HandingOff += _menu.Reveal;
+            AddChild(intro);
+        }
         if (HasArg("--howto")) OpenHowTo(beforeRace: false, then: null);
         if (HasArg("--trophies")) OpenTrophies();
+        if (HasArg("--garage")) OpenGarage();
 
         Effects.Disabled = HasArg("--no-fx");
         TrackProps.ForceShower = HasArg("--shower-on");
@@ -277,13 +313,22 @@ public partial class Main : Node3D
         _audio.SetMusicForRace(_session?.LocalCar != null && _session.View?.Phase == RacePhase.Racing, (float)delta);
         SaveScreenshotIfDue((float)delta);
         LogPerformance((float)delta);
+        if (_slowMotionUntil > 0 && (Time.GetTicksMsec() >= _slowMotionUntil || _session == null))
+        {
+            Engine.TimeScale = 1f;
+            _slowMotionUntil = 0;
+        }
 
         bool inRace = _session?.LocalCar != null && _session.View != null;
+        ApplyLight(inRace ? _session!.World?.Light ?? Daylight.Day : HasArg("--evening") ? Daylight.Evening : Daylight.Day);
+        _ambience.Follow(_camera.Focus);
+        if (!inRace) _mirror.Show(false, default, default, (float)delta);
         if (!inRace && _pauseMenu != null) ClosePause();
-        _menu.SetInteractive(_settingsPanel == null && _howTo == null && _trophyPanel == null);
+        _menu.SetInteractive(_settingsPanel == null && _howTo == null && _trophyPanel == null && _garagePanel == null);
         _hud.SetInteractive(_pauseMenu == null && _settingsPanel == null);
-        _menu.Visible = _session == null;
-        if (_menu.Visible && !_menuWasVisible && _settingsPanel == null && _howTo == null && _trophyPanel == null) _menu.FocusDefault();
+        // The garage stands where the menu is; the car on the podium shows the changes.
+        _menu.Visible = _session == null && _garagePanel == null;
+        if (_menu.Visible && !_menuWasVisible && _settingsPanel == null && _howTo == null && _trophyPanel == null && _garagePanel == null) _menu.FocusDefault();
         _menuWasVisible = _menu.Visible;
         bool lobbyVisible = _session != null && !inRace;
         if (lobbyVisible && !_lobbyWasVisible) _lobby.FocusDefault();
@@ -331,6 +376,8 @@ public partial class Main : Node3D
             _camera.Snap(local.State.Position.ToGodot());
             _podiumShown = false;
             _localFinishedShown = false;
+            _winnerShown = false;
+            _podiumTime = 0f;
             _lastLaps = 0;
         }
 
@@ -352,8 +399,23 @@ public partial class Main : Node3D
         IRaceView view = session.View!;
         bool finished = view.Phase == RacePhase.Finished;
         float alpha = (float)Engine.GetPhysicsInterpolationFraction();
+        _podiumTime = finished ? _podiumTime + delta : 0f;
+        _visuals.PodiumTime = _podiumTime;
         _visuals.UpdateCars(session, alpha, delta, finished ? PointsStandings(view) : null);
         _playroom.Props.Update(session.World, alpha, delta);
+
+        // The first car over the line: its name up top, confetti on it, and offline a moment of slow motion.
+        if (!_winnerShown && view.Phase != RacePhase.Countdown && session.Cars.Where(c => c.FinishTime != null).MinBy(c => c.FinishTime) is { } winner)
+        {
+            _winnerShown = true;
+            _hud.WinnerBanner(winner.Name, Palette.Car(winner.Look.Color).Lightened(0.25f));
+            _effects.Confetti(_visuals.PositionOf(winner) + new Vector3(0, 1.5f, 0), 90);
+            if (session is OfflineSession && !finished)
+            {
+                Engine.TimeScale = 0.3f;
+                _slowMotionUntil = Time.GetTicksMsec() + 900;
+            }
+        }
 
         if (local.Finished && !_localFinishedShown)
         {
@@ -376,8 +438,10 @@ public partial class Main : Node3D
             _camera.Frame(Playroom.PodiumCenter + new Vector3(5f, 2.5f, 0), new Vector3(0, 10, 22), delta);
             _speedLines.SetTarget(0f, delta);
             ShowLocalCar(local, true, true);
+            _mirror.Show(false, default, default, delta);
             Effects.WordScale = 1f;
             CarVisual.LabelScale = 1f;
+            CarVisual.NameCamera = null;
         }
         else if (view.Phase == RacePhase.Countdown && view.CountdownRemaining > 3f && session.Track is { } track)
         {
@@ -394,12 +458,17 @@ public partial class Main : Node3D
             bool boosting = _visuals.VisualOf(local)?.Boosting == true;
             float tunnel = session.Track is { } followTrack ? TunnelBlend(followTrack, local) : 0f;
             CameraView cameraView = RaceCamera;
-            Effects.WordScale = cameraView == CameraView.Above ? 1f : 0.4f;
+            _hud.SetCamera((int)cameraView);
+            // Comic words are smaller in a full field (up to 8 cars shouting at once) and in the close cameras.
+            float crowd = Mathf.Lerp(1f, 0.7f, Mathf.Clamp((session.Cars.Count - 4) / 4f, 0f, 1f));
+            Effects.WordScale = (cameraView == CameraView.Above ? 1f : 0.4f) * crowd;
             CarVisual.LabelScale = cameraView == CameraView.Above ? 1f : 0.45f;
+            CarVisual.NameCamera = cameraView == CameraView.Above ? null : _camera.GlobalPosition;
             // From behind, the camera also goes low under an overpass, or it would sit inside the deck.
             float low = cameraView == CameraView.Behind && session.Track is { } underTrack ? MathF.Max(tunnel, UnderpassBlend(underTrack, local)) : tunnel;
             _camera.Follow(_visuals.PositionOf(local), local.State.Velocity.ToGodot(), delta, boosting ? 0.12f : 0f, low, local.State.Forward.ToGodot(), cameraView);
             ShowLocalCar(local, cameraView != CameraView.Driver, tunnel < 0.2f && cameraView == CameraView.Above);
+            _mirror.Show(cameraView == CameraView.Driver && !local.Finished, _visuals.PositionOf(local), local.State.Forward.ToGodot(), delta);
             _speedLines.SetTarget(boosting ? 1f : 0f, delta);
         }
         if (HasArg("--open-pause") && !_pauseOpenedForTest && view.Phase == RacePhase.Racing && view.RaceTime > 2f)
@@ -409,12 +478,18 @@ public partial class Main : Node3D
         }
 
         _hud.UpdateFrom(session.View!, local, session);
+        _hud.SetThreats(Threats(session, local));
         UpdateStartLights(session.View!);
     }
 
     private void CreateHud()
     {
+        _wipe = new TransitionWipe { Name = "Wipe" };
+        AddChild(_wipe);
+        _mirror = new RearMirror { Name = "RearMirror" };
+        AddChild(_mirror);
         _hud = new Hud { Name = "Hud", Visible = false };
+        _hud.CameraChosen += ChooseCamera;
         AddChild(_hud);
         _hud.SetTrack(_menuTrack);
         _hud.RematchRequested += () => _session?.RequestRematch();
@@ -449,9 +524,16 @@ public partial class Main : Node3D
             _settings.Save();
         };
         _menu.TrophiesRequested += OpenTrophies;
+        _menu.GarageRequested += OpenGarage;
+        _menu.TimeOfDayChanged += time =>
+        {
+            _settings.TimeOfDay = time;
+            _settings.Save();
+        };
         _menu.ShowProgress(_settings.Stats);
         _menu.LookChanged += look =>
         {
+            // The menu row only has colour and hat; the garage keeps the rest.
             _settings.CarColor = look.Color;
             _settings.Hat = (int)look.Hat;
             _settings.Save();
@@ -516,6 +598,27 @@ public partial class Main : Node3D
         _trophyPanel.Closed += CloseTrophies;
     }
 
+    private void OpenGarage()
+    {
+        if (_garagePanel != null) return;
+        _garagePanel = new GaragePanel { Name = "Garage" };
+        AddChild(_garagePanel);
+        _garagePanel.Setup(_settings.Look, _settings.Stats);
+        _garagePanel.LookChanged += look =>
+        {
+            _settings.SetLook(look);
+            _settings.Save();
+        };
+        _garagePanel.Closed += CloseGarage;
+    }
+
+    private void CloseGarage()
+    {
+        _garagePanel?.QueueFree();
+        _garagePanel = null;
+        if (_session == null) _menu.FocusDefault();
+    }
+
     private void CloseTrophies()
     {
         _trophyPanel?.QueueFree();
@@ -529,6 +632,10 @@ public partial class Main : Node3D
         if (_trophyPanel != null)
         {
             CloseTrophies();
+        }
+        else if (_garagePanel != null)
+        {
+            CloseGarage();
         }
         else if (_howTo != null)
         {
@@ -554,8 +661,10 @@ public partial class Main : Node3D
     }
 
     /// <summary>The very first race starts with "Slik spiller du".</summary>
-    private void FirstTimeHowTo(Action start)
+    private void FirstTimeHowTo(Action begin)
     {
+        // Into the race behind the iris wipe.
+        Action start = () => _wipe.Run(begin);
         if (_settings.SeenHowTo)
         {
             start();
@@ -668,6 +777,90 @@ public partial class Main : Node3D
         return best;
     }
 
+    private Daylight? _appliedLight;
+    private readonly Dictionary<int, float> _scrapeAt = [];
+    private bool _winnerShown;
+    private ulong _slowMotionUntil;
+    private float _podiumTime;
+
+    /// <summary>
+    /// Day or night for the whole scene: moonlight instead of sun, darker blue ambient (the toon shaders read the
+    /// global <c>night_tint</c>), dark haze and sky, and the playroom's night lights. Only does work when it changes.
+    /// </summary>
+    private void ApplyLight(Daylight light)
+    {
+        if (_appliedLight == light || _playroom == null) return;
+        _appliedLight = light;
+        bool night = light == Daylight.Night;
+        bool evening = light == Daylight.Evening;
+        RenderingServer.GlobalShaderParameterSet("night_tint", night ? new Vector3(0.3f, 0.34f, 0.55f) : evening ? new Vector3(1f, 0.92f, 0.9f) : Vector3.One);
+        if (GetNodeOrNull<DirectionalLight3D>("Sun") is { } sun)
+        {
+            // The evening sun is low and orange: long shadows across the floor.
+            sun.LightColor = night ? new Color(0.62f, 0.7f, 1f) : evening ? new Color(1f, 0.74f, 0.52f) : new Color(1f, 0.95f, 0.86f);
+            sun.LightEnergy = night ? 0.3f : evening ? 0.88f : 0.78f;
+            sun.RotationDegrees = evening ? new Vector3(-21, -58, 0) : new Vector3(-50, -32, 0);
+        }
+        if (GetNodeOrNull<WorldEnvironment>("Environment") is { Environment: { } environment })
+        {
+            environment.AmbientLightColor = night ? new Color(0.35f, 0.4f, 0.75f) : evening ? new Color(0.72f, 0.66f, 0.9f) : new Color(0.72f, 0.76f, 0.95f);
+            environment.AmbientLightEnergy = night ? 0.22f : 0.3f;
+            _playroom.ApplyAtmosphere(environment, light);
+            (Color tint, float saturation, float contrast, float vignette) = _playroom.Grade(light);
+            environment.AdjustmentEnabled = true;
+            environment.AdjustmentSaturation = saturation;
+            environment.AdjustmentContrast = contrast;
+            _grade.Set(tint, vignette);
+        }
+
+        _playroom.SetLight(light);
+        _ambience.SetLight(light);
+    }
+
+    private readonly List<Vector2> _threatPoints = [];
+
+    /// <summary>
+    /// What is coming for the local car, on screen: other cars' rubber balls rolling up from behind on the same
+    /// level, and cars behind it pulling towards it with a magnet.
+    /// </summary>
+    private List<Vector2> Threats(IRaceSession session, RaceCar local)
+    {
+        _threatPoints.Clear();
+        if (session.World is not { } world || session.View?.Phase != RacePhase.Racing || local.Finished) return _threatPoints;
+        System.Numerics.Vector2 me = local.State.Position;
+        void Add(System.Numerics.Vector2 at, float level)
+        {
+            Vector3 point = at.ToGodot(level + 0.8f);
+            if (_camera.IsPositionBehind(point))
+            {
+                // Behind the camera (driver's view): mirror it to the bottom edge.
+                Vector2 flat = _camera.UnprojectPosition(point);
+                _threatPoints.Add(new Vector2(GetViewport().GetVisibleRect().Size.X - flat.X, GetViewport().GetVisibleRect().Size.Y * 4f));
+                return;
+            }
+
+            _threatPoints.Add(_camera.UnprojectPosition(point));
+        }
+
+        foreach (RollingBall ball in world.Balls)
+        {
+            if (ball.OwnerId == local.Id) continue;
+            (System.Numerics.Vector2 at, System.Numerics.Vector2 velocity) = world.BallPose(ball);
+            System.Numerics.Vector2 towards = me - at;
+            float distance = towards.Length();
+            if (distance > 45f || distance < 1f || System.Numerics.Vector2.Dot(towards, velocity) <= 0f) continue;
+            Add(at, world.Track.Features.RoadHeightAt(world.Track, world.Track.Query(at, local.TrackHint).Distance));
+        }
+
+        foreach (RaceCar car in session.Cars)
+        {
+            if (car == local || car.State.MagnetTime <= 0f || world.MagnetTarget(car) != local) continue;
+            if (System.Numerics.Vector2.Distance(car.State.Position, me) < 60f) Add(car.State.Position, car.State.Ground);
+        }
+
+        return _threatPoints;
+    }
+
     /// <summary>The race camera from the settings.</summary>
     private CameraView RaceCamera => (CameraView)Math.Clamp(_settings.Camera, 0, FollowCamera.ViewNames.Length - 1);
 
@@ -680,9 +873,11 @@ public partial class Main : Node3D
     }
 
     /// <summary>The camera key in a race: the next view, saved, and its name on screen.</summary>
-    private void CycleCamera()
+    private void CycleCamera() => ChooseCamera(((int)RaceCamera + 1) % FollowCamera.ViewNames.Length);
+
+    private void ChooseCamera(int view)
     {
-        _settings.Camera = ((int)RaceCamera + 1) % FollowCamera.ViewNames.Length;
+        _settings.Camera = view;
         _settings.Save();
         _hud.CameraChanged(FollowCamera.ViewNames[_settings.Camera]);
     }
@@ -725,11 +920,25 @@ public partial class Main : Node3D
         bool high = quality == 2;
 
         _camera.GetNode<Node3D>("OutlinePass").Visible = !low && !HasArg("--no-outline");
+        RearMirror.Outline = !low && !HasArg("--no-outline");
         var sun = GetNode<DirectionalLight3D>("Sun");
         sun.ShadowEnabled = !low && !HasArg("--no-shadows");
         sun.DirectionalShadowMaxDistance = high ? 90f : 60f;
         RenderingServer.DirectionalShadowAtlasSetSize(high ? 4096 : 2048, true);
-        if (GetNodeOrNull<WorldEnvironment>("Environment") is { Environment: { } environment }) environment.GlowEnabled = !low;
+        if (GetNodeOrNull<WorldEnvironment>("Environment") is { Environment: { } environment })
+        {
+            environment.GlowEnabled = !low;
+            // Reflections in the shiny floors and the bath water, only on high.
+            environment.SsrEnabled = high;
+            environment.SsrMaxSteps = 48;
+            environment.SsrFadeIn = 0.2f;
+            environment.SsrFadeOut = 2f;
+            environment.SsrDepthTolerance = 0.4f;
+        }
+
+        RenderingServer.GlobalShaderParameterSet("toon_halftone", low ? 0f : 1f);
+        FollowCamera.TiltShiftEnabled = !low && !HasArg("--no-tiltshift");
+        _ambience.SetReduced(low || HasArg("--no-fx"));
 
         Viewport viewport = GetViewport();
         viewport.Scaling3DMode = low ? Viewport.Scaling3DModeEnum.Fsr : Viewport.Scaling3DModeEnum.Bilinear;
@@ -798,6 +1007,7 @@ public partial class Main : Node3D
             if ((e & CarEvents.Jumped) != 0) stats.Jumps++;
             if ((e & CarEvents.Butter) != 0) stats.ButterSlides++;
             if ((e & CarEvents.EggCracked) != 0) stats.CrackedEggs++;
+            if ((e & CarEvents.BoostEarned) != 0 && (e & CarEvents.SlipstreamBoost) == 0) stats.DriftBoosts++;
             changed |= (e & (CarEvents.FellIn | CarEvents.EggCracked)) != 0;
             if ((e & CarEvents.LapCompleted) != 0 && local.LastLapTime is { } lap) KeepBestLap(track.Code, lap);
         }
@@ -809,6 +1019,8 @@ public partial class Main : Node3D
             int cars = order.Count;
             stats.Races++;
             if (cars >= 2 && place == 1) stats.Wins++;
+            if (cars >= 2 && place == 1) stats.ClassWins |= 1 << (int)local.Look.Class;
+            if (_session.World?.Night == true) stats.NightRaces++;
             if (cars >= 2 && place <= 3 && place < cars) stats.Podiums++;
             stats.SpinsCaused += local.SpinsCaused;
             SeriesInfo series = _session.Series;
@@ -897,6 +1109,33 @@ public partial class Main : Node3D
             Vector3 at = _visuals.PositionOf(car);
 
             if (local && (events & CarEvents.BoostEarned) != 0) _audio.BoostStored();
+
+            if ((events & CarEvents.RocketStart) != 0)
+            {
+                _effects.Word(at + new Vector3(0, 1.8f, 0), Loc.T("RAKETTSTART!"), UiTheme.Gold, local ? 1.4f : 0.9f);
+                if (local) _camera.Punch(14f);
+            }
+
+            if ((events & CarEvents.Landed) != 0 && car.PreviousState.Height > 0.6f)
+            {
+                float drop = MathF.Max(car.PreviousState.Height * 4f, car.State.Velocity.Length() * 0.4f);
+                _effects.Landing(car.State.Position.ToGodot(car.State.Ground), drop, CarVisual.DustColor);
+                if (local) _camera.AddShake(Mathf.Clamp(drop / 30f, 0.15f, 0.5f));
+            }
+
+            // Scraping along the rails throws sparks (not for slams: those get their own shout).
+            if ((events & CarEvents.WallHit) != 0 && (events & CarEvents.WallSlam) == 0 && car.State.Velocity.Length() > 7f
+                && Time.GetTicksMsec() / 1000f >= _scrapeAt.GetValueOrDefault(car.Id))
+            {
+                _scrapeAt[car.Id] = Time.GetTicksMsec() / 1000f + 0.07f;
+                // The rail on the side the car is on: sparks where it touches, flying back and away from it.
+                float side = car.State.Lateral >= 0f ? 1f : -1f;
+                (System.Numerics.Vector2 _, System.Numerics.Vector2 tangent) = world.Track.SampleAt(car.State.TrackDistance);
+                var outward = new System.Numerics.Vector2(-tangent.Y, tangent.X) * side;
+                Vector3 contact = (car.State.Position + outward * 1.1f).ToGodot(car.State.Ground + 0.4f);
+                Vector3 back = (-car.State.Velocity / MathF.Max(car.State.Velocity.Length(), 0.1f) - outward * 0.6f).ToGodot(0.6f);
+                _effects.Scrape(contact, back.Normalized());
+            }
             if (local && (events & CarEvents.BoostWasted) != 0) _hud.BoostWasted();
             if (local && (events & CarEvents.ItemStoreFull) != 0) _hud.ItemStoreFull();
 
@@ -1152,8 +1391,9 @@ public partial class Main : Node3D
         int laps = int.TryParse(ArgValue("--laps"), out int l) ? Math.Clamp(l, 1, 20) : 3;
         int? seed = int.TryParse(ArgValue("--seed"), out int s) ? s : null;
         ApplyCatchUp();
+        TimeOfDay timeOfDay = HasArg("--night") ? TimeOfDay.Night : HasArg("--evening") ? TimeOfDay.Evening : TimeOfDayRules.From((byte)_settings.TimeOfDay);
         _session = new OfflineSession(PlayerName(), _tuningParams, laps, seed, BotName, Difficulty(), SeriesLength(), SelectedTracks(), _settings.Look,
-            bots: CarCount() - 1);
+            bots: CarCount() - 1, timeOfDay: timeOfDay);
         TrackStarted();
     }
 
@@ -1192,7 +1432,7 @@ public partial class Main : Node3D
         }
 
         _server = new RaceServer(new CompositeServerTransport(transports.ToArray()), new ServerOptions { CarParams = _tuningParams, BotNames = _settings.BotName, BotDifficulty = Difficulty(), SeriesLength = SeriesLength(), Track = SelectedTracks(),
-            CatchUpLevel = CatchUpPresets.From(_settings.CatchUp), BotFillTarget = CarCount() });
+            CatchUpLevel = CatchUpPresets.From(_settings.CatchUp), BotFillTarget = CarCount(), TimeOfDay = TimeOfDayRules.From((byte)_settings.TimeOfDay) });
         _client = new RaceClient(_hostLoopback.CreateClient(), PlayerName(), _settings.Look) { BotNames = BotName };
         _session = _client;
         _menu.SetStatus("");
@@ -1283,6 +1523,17 @@ public partial class Main : Node3D
     }
 
     private void Leave(string? reason)
+    {
+        if (_session == null)
+        {
+            LeaveNow(reason);
+            return;
+        }
+
+        _wipe.Run(() => LeaveNow(reason));
+    }
+
+    private void LeaveNow(string? reason)
     {
         CloseSession();
         _visuals.Clear();
@@ -1509,7 +1760,12 @@ public partial class Main : Node3D
         _playroom = new Playroom { Name = "Playroom" };
         AddChild(_playroom);
         _playroom.Build(_menuTrack);
-        if (GetNodeOrNull<WorldEnvironment>("Environment") is { Environment: { } environment }) _playroom.ApplyAtmosphere(environment);
+        CarVisual.DustColor = _menuTrack.Theme == TrackTheme.Sandbox ? new Color(0.93f, 0.8f, 0.55f, 0.9f)
+            : _menuTrack.Theme == TrackTheme.Bathroom ? new Color(0.9f, 0.97f, 1f, 0.8f)
+            : new Color(1f, 1f, 1f, 0.85f);
+        _ambience.Build(_menuTrack.Theme);
+        _appliedLight = null;
+        ApplyLight(HasArg("--evening") ? Daylight.Evening : Daylight.Day);
         _visuals?.SetPlayroom(_playroom);
         _hud?.SetTrack(_menuTrack);
         skids?.Clear();

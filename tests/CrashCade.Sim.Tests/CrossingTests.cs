@@ -187,7 +187,7 @@ public class CrossingTests
         foreach (TrackTheme theme in new[] { TrackTheme.Playroom, TrackTheme.Kitchen, TrackTheme.Bathroom, TrackTheme.Sandbox })
         {
             Track track = Seeds(200, 11 + (uint)difficulty).Select(s => TrackGenerator.Generate(theme, s)).First(t => t.Features.Overpasses.Count == 1);
-            var race = new Race(track, new RaceSettings { Laps = 2, CountdownSeconds = 0.1f }, seed: 3);
+            var race = new Race(track, new RaceSettings { Laps = 2, CountdownSeconds = 0.1f, FinishGraceSeconds = 120f }, seed: 3);
             for (int i = 0; i < 4; i++) race.AddCar($"Bot{i}", new CarParams(), isBot: true, BotRoster.Profiles[i], BotSkill.For(difficulty));
             for (int i = 0; i < 240 * World.TickRate && race.Phase != RacePhase.Finished; i++)
             {

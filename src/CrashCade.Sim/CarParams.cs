@@ -50,6 +50,7 @@ public sealed class CarParams
     [Tunable(5, 30, "Kollisjon", "Fart for vegg-smell")] public float WallSlamSpeed = 13f;
     [Tunable(0, 1, "Kollisjon", "Fart igjen etter vegg-smell")] public float WallSlamKeep = 0.3f;
 
+    [Tunable(0.3f, 3, "Dulting", "Vekt (bilklasse)")] public float Mass = 1f;
     [Tunable(0, 3, "Dulting", "Ekstra vekt ved boost")] public float BoostMassBonus = 1f;
     [Tunable(0, 0.5f, "Dulting", "Fartstap ved streif")] public float GlanceSpeedLoss = 0.05f;
     [Tunable(0, 0.9f, "Dulting", "Fartstap ved rett treff")] public float DirectSpeedLoss = 0.3f;

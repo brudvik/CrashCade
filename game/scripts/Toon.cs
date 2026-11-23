@@ -31,7 +31,72 @@ public static class Toon
     {
         var paint = (ShaderMaterial)Material(color, 0.3f).Duplicate();
         paint.SetShaderParameter("rim", 0.55f);
+        paint.SetShaderParameter("sheen", 0.45f);
         return paint;
+    }
+
+    private static readonly Shader BlobShader = new()
+    {
+        Code = """
+            shader_type spatial;
+            render_mode unshaded, blend_mix, depth_draw_never, shadows_disabled, fog_disabled, cull_disabled;
+
+            uniform vec4 tint : source_color = vec4(0.14, 0.08, 0.28, 0.5);
+
+            void fragment() {
+                float d = length(UV * 2.0 - 1.0);
+                ALBEDO = tint.rgb;
+                ALPHA = tint.a * (1.0 - smoothstep(0.35, 1.0, d));
+            }
+            """,
+    };
+
+    private static readonly Dictionary<float, ShaderMaterial> BlobCache = [];
+
+    /// <summary>
+    /// A soft dark patch for under a thing standing on the floor (lying flat, <paramref name="size"/> across in X and Z):
+    /// grounds it where the sun's shadow falls elsewhere or is switched off.
+    /// </summary>
+    public static MeshInstance3D Blob(Vector2 size, float strength = 0.45f)
+    {
+        if (!BlobCache.TryGetValue(strength, out ShaderMaterial? material))
+        {
+            material = new ShaderMaterial { Shader = BlobShader };
+            material.SetShaderParameter("tint", new Color(0.14f, 0.08f, 0.28f, strength));
+            BlobCache[strength] = material;
+        }
+
+        return new MeshInstance3D
+        {
+            Name = "Blob",
+            Mesh = new PlaneMesh { Size = size },
+            MaterialOverride = material,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+    }
+
+    /// <summary>The footprint of everything under <paramref name="node"/>, in its own space (X and Z only matter here).</summary>
+    public static Aabb Bounds(Node3D node)
+    {
+        Aabb? total = null;
+        void Visit(Node n, Transform3D toRoot)
+        {
+            foreach (Node child in n.GetChildren())
+            {
+                if (child is not Node3D c) continue;
+                Transform3D t = toRoot * c.Transform;
+                if (c is MeshInstance3D { Mesh: { } mesh })
+                {
+                    Aabb box = t * mesh.GetAabb();
+                    total = total is { } sofar ? sofar.Merge(box) : box;
+                }
+
+                Visit(c, t);
+            }
+        }
+
+        Visit(node, Transform3D.Identity);
+        return total ?? new Aabb(Vector3.Zero, Vector3.Zero);
     }
 
     public static StandardMaterial3D Glow(Color color, float energy = 2.5f) => new()
@@ -54,7 +119,8 @@ public static class Toon
     /// A full-screen quad that draws ink lines where depth jumps (silhouettes) or surface direction changes
     /// sharply (creases). Attach it to the camera. It is drawn before particles so smoke stays on top.
     /// </summary>
-    public static MeshInstance3D CreateOutlinePass()
+    /// <param name="layer">Render layer of the pass: each camera must see only its own (the quad covers whatever camera draws it, so a second camera's pass would ink the main view twice).</param>
+    public static MeshInstance3D CreateOutlinePass(uint layer = MainOutlineLayer)
     {
         var shader = new Shader { Code = OutlineShader };
         var material = new ShaderMaterial { Shader = shader, RenderPriority = -10 };
@@ -65,8 +131,13 @@ public static class Toon
             MaterialOverride = material,
             ExtraCullMargin = 16384f,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Layers = layer,
         };
     }
+
+    /// <summary>Render layers of the main camera's outline pass and the rear-view mirror's.</summary>
+    public const uint MainOutlineLayer = 1u << 3;
+    public const uint MirrorOutlineLayer = 1u << 4;
 
     private const string OutlineShader = """
         shader_type spatial;
@@ -74,10 +145,19 @@ public static class Toon
 
         uniform sampler2D depth_texture : hint_depth_texture, filter_nearest, repeat_disable;
         uniform sampler2D normal_texture : hint_normal_roughness_texture, filter_nearest, repeat_disable;
+        uniform sampler2D screen_texture : hint_screen_texture, filter_linear, repeat_disable;
         uniform vec4 ink : source_color = vec4(0.07, 0.05, 0.12, 0.92);
         uniform float thickness = 1.6;
         uniform float depth_threshold = 0.014;
-        uniform float normal_threshold = 0.55;
+        uniform float normal_threshold = 0.42;
+        // Ink takes a deep shade of what it outlines instead of the same near-black everywhere.
+        uniform float ink_color = 0.45;
+        // Lines are thicker nearer than this distance and thinner further off (clamped), so near things read
+        // bold and the far background does not turn into scribble.
+        uniform float width_distance = 40.0;
+        // Strong colour changes on one surface (curbs, stickers, a rug's edge) get a lighter inner line.
+        uniform float color_threshold = 0.3;
+        uniform float inner_strength = 0.55;
         // Far away (the room, the garden) the lines fade, so the haze isn't drawn over in ink.
         uniform float fade_begin = 160.0;
         uniform float fade_end = 700.0;
@@ -96,12 +176,19 @@ public static class Toon
             return texture(normal_texture, uv).xyz * 2.0 - 1.0;
         }
 
+        float luma(vec3 c) {
+            return dot(c, vec3(0.3, 0.55, 0.15));
+        }
+
         void fragment() {
-            vec2 px = thickness / VIEWPORT_SIZE;
             float d = linear_depth(SCREEN_UV, INV_PROJECTION_MATRIX);
+            float width = clamp(pow(width_distance / max(d, 0.001), 0.6), 0.7, 1.8);
+            vec2 px = thickness * width * (VIEWPORT_SIZE.y / 1080.0 * 0.5 + 0.5) / VIEWPORT_SIZE;
             vec3 n = normal_at(SCREEN_UV);
+            vec3 here = texture(screen_texture, SCREEN_UV).rgb;
             float depth_edge = 0.0;
             float normal_edge = 0.0;
+            float color_edge = 0.0;
             vec2 offsets[8] = vec2[](
                 vec2(px.x, 0.0), vec2(-px.x, 0.0), vec2(0.0, px.y), vec2(0.0, -px.y),
                 vec2(px.x, px.y) * 0.7071, vec2(-px.x, px.y) * 0.7071, vec2(px.x, -px.y) * 0.7071, vec2(-px.x, -px.y) * 0.7071);
@@ -110,12 +197,19 @@ public static class Toon
                 float dn = linear_depth(uv, INV_PROJECTION_MATRIX);
                 depth_edge = max(depth_edge, (dn - d) / max(d, 0.001));
                 normal_edge = max(normal_edge, 1.0 - dot(n, normal_at(uv)));
+                if (i < 4) color_edge = max(color_edge, abs(luma(texture(screen_texture, uv).rgb) - luma(here)));
             }
             // Soft ramps instead of hard steps, so lines are smooth rather than jagged and dotted.
-            float edge = max(
-                smoothstep(depth_threshold * 0.6, depth_threshold, depth_edge),
-                smoothstep(normal_threshold * 0.75, normal_threshold, normal_edge));
-            ALBEDO = ink.rgb;
+            float outline = smoothstep(depth_threshold * 0.6, depth_threshold, depth_edge);
+            float crease = smoothstep(normal_threshold * 0.75, normal_threshold, normal_edge);
+            // Colour edges only near the camera: far off (the room, patterned floors) they would be noise.
+            float inner = smoothstep(color_threshold * 0.7, color_threshold, color_edge) * inner_strength * (1.0 - smoothstep(25.0, 70.0, d));
+            float edge = max(max(outline, crease * 0.9), inner);
+            // A deep, saturated shade of the surface under the line.
+            vec3 shade = here * 0.24;
+            float m = max(max(shade.r, shade.g), shade.b);
+            shade = mix(vec3(m), shade, 1.5) * 0.85;
+            ALBEDO = mix(ink.rgb, clamp(shade, 0.0, 1.0), ink_color);
             ALPHA = edge * ink.a * (1.0 - 0.8 * smoothstep(fade_begin, fade_end, d));
         }
         """;
@@ -134,12 +228,34 @@ public static class Toon
         uniform vec3 ambient_bottom : source_color = vec3(0.95, 0.66, 0.45);
         uniform float ambient_energy = 0.14;
 
+        // Dims all ambient at night (1 by day); set by Main.ApplyNight, declared in project.godot.
+        global uniform vec3 night_tint;
+
         vec3 toon_ambient(vec3 world_normal) {
             float y = world_normal.y;
             vec3 c = y > 0.0
                 ? mix(ambient_side, ambient_top, smoothstep(0.1, 0.9, y))
                 : mix(ambient_side, ambient_bottom, smoothstep(0.0, 0.6, -y));
-            return c * ambient_energy;
+            return c * ambient_energy * night_tint;
+        }
+
+        // Comic print dots in the shadows (0 = off; set per graphics quality, declared in project.godot).
+        global uniform float toon_halftone;
+
+        // Toy-plastic shine: a bright streak of reflected sky along the shoulders of glossy round shapes.
+        uniform float sheen = 0.0;
+
+        float toon_sheen(vec3 world_reflect) {
+            float y = world_reflect.y;
+            float band = smoothstep(0.3, 0.36, y) * (1.0 - smoothstep(0.5, 0.56, y));
+            // Broken into two streaks, like a window reflection, rather than a ring all round.
+            float a = atan(world_reflect.z, world_reflect.x);
+            return band * smoothstep(0.1, 0.4, sin(a * 2.0 + 0.6));
+        }
+
+        // Shiny floors and water: bright towards grazing angles (seen from behind or the driver's seat), nothing from above.
+        float toon_fresnel(vec3 normal, vec3 view) {
+            return pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 4.0);
         }
 
         uniform float rim : hint_range(0.0, 1.0) = 0.22;
@@ -154,12 +270,22 @@ public static class Toon
             float form = mix(0.6, 1.0, smoothstep(0.0, 0.9, ndl));
             vec3 light_color = LIGHT_COLOR / PI;
             DIFFUSE_LIGHT += light_color * lit * form;
+            // Lamps (head-lights, tunnel and night lamps) only light where they reach: their shadow fill and rim
+            // must fade with the light, or they tint whole screen tiles of the clustered renderer (blocky patches).
+            float reach = LIGHT_IS_DIRECTIONAL ? 1.0 : clamp(ATTENUATION * 4.0, 0.0, 1.0);
             // Shadow is a cool colour, not just less light.
-            DIFFUSE_LIGHT += light_color * shadow_fill * 0.38 * (1.0 - lit);
+            DIFFUSE_LIGHT += light_color * shadow_fill * 0.38 * (1.0 - lit) * reach;
+            if (LIGHT_IS_DIRECTIONAL && toon_halftone > 0.0) {
+                // Halftone: a screen-space grid of dots at 45 degrees, darkening the sun's shadow.
+                float cell = 6.0 * max(VIEWPORT_SIZE.y / 1080.0, 0.6);
+                vec2 g = mat2(vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071)) * FRAGCOORD.xy / cell;
+                float dots = 1.0 - smoothstep(0.22, 0.3, length(fract(g) - 0.5));
+                DIFFUSE_LIGHT -= light_color * dots * (1.0 - lit) * 0.09 * toon_halftone;
+            }
 
             float ndv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
             float rim_band = smoothstep(0.62, 0.72, 1.0 - ndv);
-            DIFFUSE_LIGHT += light_color * rim_tint * rim * rim_band * (0.35 + 0.65 * (1.0 - lit));
+            DIFFUSE_LIGHT += light_color * rim_tint * rim * rim_band * (0.35 + 0.65 * (1.0 - lit)) * reach;
 
             // Only glossy materials (paint, glass) get a highlight; on matte ones it would just wash out.
             float gloss = clamp((0.55 - ROUGHNESS) / 0.55, 0.0, 1.0);
@@ -199,6 +325,10 @@ public static class Toon
             ALBEDO = c;
             ROUGHNESS = roughness;
             EMISSION = c * toon_ambient(world_normal);
+            if (sheen > 0.0) {
+                vec3 wr = (INV_VIEW_MATRIX * vec4(reflect(-VIEW, NORMAL), 0.0)).xyz;
+                EMISSION += mix(vec3(1.0), c, 0.25) * toon_sheen(wr) * sheen * night_tint;
+            }
         }
         """;
 }

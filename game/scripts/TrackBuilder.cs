@@ -94,6 +94,7 @@ public static class TrackBuilder
         var root = new Node3D { Name = "Track" };
         root.AddChild(Surface(track));
         root.AddChild(Rails(track));
+        root.AddChild(RailShade(track));
         if (track.Features.Overpasses.Count > 0) root.AddChild(DeckUnderside(track));
         root.AddChild(StartLine(track));
         return root;
@@ -144,6 +145,69 @@ public static class TrackBuilder
             Mesh = st.Commit(),
             MaterialOverride = Toon.Material(Colors.White, 1f, vertexColor: true),
         };
+    }
+
+    /// <summary>
+    /// Soft dark bands along the foot of the rails, on the road side and (on the ground) outside: the rails sit
+    /// on the road instead of floating on it, with or without the sun's shadows.
+    /// </summary>
+    private static MeshInstance3D RailShade(Track track)
+    {
+        var st = new SurfaceTool();
+        st.Begin(Mesh.PrimitiveType.Triangles);
+        float hw = track.HalfWidth;
+        var shade = new Color(0.14f, 0.08f, 0.28f);
+        foreach (float side in new[] { -1f, 1f })
+        {
+            FadeStrip(st, track, (hw - 1.5f) * side, hw * side, 0.06f, shade, 0f, 0.3f, ground: false);
+            FadeStrip(st, track, (hw + RailThickness) * side, (hw + RailThickness + 1.8f) * side, 0.025f, shade, 0.3f, 0f, ground: true);
+        }
+
+        var material = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            VertexColorUseAsAlbedo = true,
+            DisableReceiveShadows = true,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Disabled,
+        };
+        return new MeshInstance3D
+        {
+            Name = "RailShade",
+            Mesh = st.Commit(),
+            MaterialOverride = material,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+    }
+
+    /// <summary>A flat band from one lateral to another whose colour fades from <paramref name="alphaA"/> to <paramref name="alphaB"/> across it.</summary>
+    private static void FadeStrip(SurfaceTool st, Track track, float latA, float latB, float height, Color color, float alphaA, float alphaB, bool ground)
+    {
+        ReadOnlySpan<SVector2> pts = track.Points;
+        int n = pts.Length;
+        for (int i = 0; i < n; i++)
+        {
+            int j = (i + 1) % n;
+            // No rails over bridges and channels; outside the rails only on the floor (not beside a raised road).
+            if (_onBridge[i] || _overChannel[i] || _inTunnel[i]) continue;
+            if (ground && (_ground[i] > 0.05f || _ground[j] > 0.05f)) continue;
+            SVector2 ni = VertexNormal(pts, i);
+            SVector2 nj = VertexNormal(pts, j);
+            Vector3 a0 = (pts[i] + ni * latA).ToGodot(height + _ground[i]);
+            Vector3 b0 = (pts[i] + ni * latB).ToGodot(height + _ground[i]);
+            Vector3 a1 = (pts[j] + nj * latA).ToGodot(height + _ground[j]);
+            Vector3 b1 = (pts[j] + nj * latB).ToGodot(height + _ground[j]);
+            Color ca = color with { A = alphaA };
+            Color cb = color with { A = alphaB };
+            st.SetNormal(Vector3.Up);
+            st.SetColor(ca); st.AddVertex(a0);
+            st.SetColor(cb); st.AddVertex(b0);
+            st.SetColor(cb); st.AddVertex(b1);
+            st.SetColor(ca); st.AddVertex(a0);
+            st.SetColor(cb); st.AddVertex(b1);
+            st.SetColor(ca); st.AddVertex(a1);
+        }
     }
 
     private static Color CurbColor(int segment) => (segment / 2) % 2 == 0 ? CurbRed : CurbWhite;

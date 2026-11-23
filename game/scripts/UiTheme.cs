@@ -73,6 +73,29 @@ public static class UiTheme
         theme.SetFont("normal_font", "RichTextLabel", Body);
 
         theme.SetStylebox("panel", "TooltipPanel", Box(Ink, Accent, 10, 2, shadow: 0));
+
+        // Settings drop-downs: dark with a soft border, so the orange is left for things that do something.
+        var select = new Color(0.2f, 0.16f, 0.36f);
+        var selectBorder = new Color(0.45f, 0.4f, 0.7f);
+        theme.SetTypeVariation("Select", "OptionButton");
+        theme.SetStylebox("normal", "Select", Box(select, selectBorder, 12, 2, shadow: 0, margin: 12));
+        theme.SetStylebox("hover", "Select", Box(select.Lightened(0.12f), Accent, 12, 2, shadow: 0, margin: 12));
+        theme.SetStylebox("pressed", "Select", Box(select.Darkened(0.2f), Accent, 12, 2, shadow: 0, margin: 12));
+        theme.SetStylebox("disabled", "Select", Box(new Color(0.25f, 0.24f, 0.3f), selectBorder, 12, 2, shadow: 0, margin: 12));
+        theme.SetFontSize("font_size", "Select", 19);
+        theme.SetConstant("outline_size", "Select", 4);
+
+        // The big "play" button.
+        theme.SetTypeVariation("PlayButton", "Button");
+        theme.SetStylebox("normal", "PlayButton", Box(Gold, Ink, 18, 4, shadow: 6));
+        theme.SetStylebox("hover", "PlayButton", Box(Gold.Lightened(0.25f), Ink, 18, 4, shadow: 8));
+        theme.SetStylebox("pressed", "PlayButton", Box(Gold.Darkened(0.2f), Ink, 18, 4, shadow: 0));
+        theme.SetFontSize("font_size", "PlayButton", 32);
+        theme.SetConstant("outline_size", "PlayButton", 8);
+
+        // A section inside a panel: a slightly darker card.
+        theme.SetTypeVariation("Card", "PanelContainer");
+        theme.SetStylebox("panel", "Card", Box(new Color(0.07f, 0.05f, 0.15f, 0.55f), new Color(0.32f, 0.27f, 0.5f), 14, 2, shadow: 0, margin: 12));
         return theme;
     }
 
@@ -97,7 +120,7 @@ public static class UiTheme
         _ => Colors.White,
     };
 
-    private static StyleBoxFlat Box(Color background, Color border, int radius, int borderWidth, int shadow)
+    private static StyleBoxFlat Box(Color background, Color border, int radius, int borderWidth, int shadow, int margin = 18)
     {
         var box = new StyleBoxFlat
         {
@@ -106,10 +129,10 @@ public static class UiTheme
             ShadowColor = new Color(0, 0, 0, 0.4f),
             ShadowSize = shadow,
             ShadowOffset = new Vector2(0, shadow * 0.5f),
-            ContentMarginLeft = 18,
-            ContentMarginRight = 18,
-            ContentMarginTop = 10,
-            ContentMarginBottom = 10,
+            ContentMarginLeft = margin,
+            ContentMarginRight = margin,
+            ContentMarginTop = margin < 18 ? 6 : 10,
+            ContentMarginBottom = margin < 18 ? 6 : 10,
             AntiAliasing = true,
         };
         box.SetCornerRadiusAll(radius);

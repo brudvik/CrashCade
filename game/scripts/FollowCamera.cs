@@ -39,10 +39,26 @@ public partial class FollowCamera : Camera3D
     private Vector3 _heading = Vector3.Right;
     private readonly RandomNumberGenerator _rng = new();
 
+    /// <summary>The point the camera looks at.</summary>
+    public Vector3 Focus => _focus;
+
+    /// <summary>
+    /// Miniature look from above (off on low graphics): the far top and the near bottom of the picture go soft, so
+    /// the table of toys looks photographed up close.
+    /// </summary>
+    public static bool TiltShiftEnabled { get; set; } = true;
+
+    private float _tilt;
+    private float _tiltWanted = 1f;
+    private readonly CameraAttributesPractical _attributes = new();
+
     public override void _Ready()
     {
         Fov = BaseFov;
         Far = 1200f;
+        Attributes = _attributes;
+        // The mirrored twins of floating text are only for the rear-view mirror.
+        CullMask &= ~RearMirror.MirrorTextLayer & ~Toon.MirrorOutlineLayer;
     }
 
     public void Snap(Vector3 target)
@@ -83,6 +99,7 @@ public partial class FollowCamera : Camera3D
         Vector3 flat = new(forward.X, 0, forward.Z);
         flat = flat.LengthSquared() > 0.0001f ? flat.Normalized() : _heading;
 
+        _tiltWanted = view == CameraView.Above ? 1f - tunnel : 0f;
         if (view == CameraView.Driver)
         {
             // Turn with the car, a touch smoothed so bumps don't jerk the view; through a spin it swings round.
@@ -146,7 +163,12 @@ public partial class FollowCamera : Camera3D
     }
 
     /// <summary>Glides to look at <paramref name="focus"/> from <paramref name="offset"/>.</summary>
-    public void Frame(Vector3 focus, Vector3 offset, float delta, float speed = 2.5f) => Move(focus, offset, speed, delta);
+    public void Frame(Vector3 focus, Vector3 offset, float delta, float speed = 2.5f)
+    {
+        // No tilt-shift on the menu and podium: name labels (no depth of their own) would blur with what is behind them.
+        _tiltWanted = 0f;
+        Move(focus, offset, speed, delta);
+    }
 
     private void Move(Vector3 focus, Vector3 offset, float speed, float delta, float fov = BaseFov)
     {
@@ -168,5 +190,23 @@ public partial class FollowCamera : Camera3D
     {
         Position = _focus + _offset + shake;
         LookAt(_focus + shake, Vector3.Up);
+        TiltShift();
+    }
+
+    private void TiltShift()
+    {
+        _tilt = Mathf.MoveToward(_tilt, TiltShiftEnabled ? _tiltWanted : 0f, 0.05f);
+        bool on = _tilt > 0.01f;
+        _attributes.DofBlurFarEnabled = on;
+        _attributes.DofBlurNearEnabled = on;
+        if (!on) return;
+        // Sharp around what the camera looks at; softer towards the top (further) and the bottom (nearer).
+        float focus = _offset.Length();
+        float scale = focus / ChaseOffset.Length();
+        _attributes.DofBlurFarDistance = focus + 9f * scale;
+        _attributes.DofBlurFarTransition = 16f * scale;
+        _attributes.DofBlurNearDistance = focus - 4f * scale;
+        _attributes.DofBlurNearTransition = 4f * scale;
+        _attributes.DofBlurAmount = 0.055f * _tilt;
     }
 }

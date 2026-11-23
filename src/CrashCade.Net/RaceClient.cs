@@ -38,7 +38,6 @@ public sealed class RaceClient : IRaceSession
 
     private uint _newestServerTick;
     private bool _haveServerTick;
-    private float _renderTick;
 
     /// <param name="look">The colour and hat the player would like; the host may change the colour if it is taken.</param>
     public RaceClient(IClientTransport transport, string name, CarLook look = default)
@@ -72,6 +71,9 @@ public sealed class RaceClient : IRaceSession
     /// <summary>How the host picks tracks, and the track of the next race (from the lobby).</summary>
     public TrackSelection HostTrack { get; private set; } = TrackSelection.Fixed(TrackCode.Classic(TrackId.Toybox));
     public CatchUpLevel HostCatchUp { get; private set; }
+
+    /// <summary>When the host runs races (day, night or random), shown in the lobby.</summary>
+    public TimeOfDay HostTimeOfDay { get; private set; }
     public int HostSeriesLength { get; private set; } = 1;
 
     /// <summary>How many cars the host fills the grid up to with bots.</summary>
@@ -101,7 +103,7 @@ public sealed class RaceClient : IRaceSession
     public CarState GetRenderState(RaceCar car, float alpha)
     {
         if (car == _local) return CarState.Lerp(car.PreviousState, car.State, alpha);
-        if (!_buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer) || !buffer.TrySample(_renderTick + alpha, out CarState s, out _)) return car.State;
+        if (!_buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer) || !buffer.TrySample(buffer.RenderTick + alpha, out CarState s, out _)) return car.State;
 
         // The road height isn't sent: this game worked it out for the car this tick.
         s.Ground = car.State.Ground;
@@ -123,7 +125,7 @@ public sealed class RaceClient : IRaceSession
         foreach (RaceCar car in _world.Cars)
         {
             if (car == _local) continue;
-            if (_buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer) && buffer.TrySample(_renderTick, out CarState s, out float steer))
+            if (_buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer) && buffer.TrySample(buffer.RenderTick, out CarState s, out float steer))
             {
                 car.State = s;
                 car.Input = new CarInput(0f, 0f, steer, false, false);
@@ -131,6 +133,7 @@ public sealed class RaceClient : IRaceSession
         }
 
         RacePhase phase = _view.Phase;
+        if (phase != RacePhase.Finished) StartLine.Track(_local, localInput, phase == RacePhase.Countdown ? _view.CountdownRemaining : -_view.RaceTime, 0);
         if (phase == RacePhase.Countdown) localInput = new CarInput(0f, 0f, 0f, false, false, Horn: localInput.Horn);
         else if (_local.Finished) localInput = AutoPilot.Drive(_local, _world, cruise: true) with { Horn = localInput.Horn };
 
@@ -193,8 +196,7 @@ public sealed class RaceClient : IRaceSession
         {
             w.WriteUShort(Protocol.Version);
             w.WriteString(_name);
-            w.WriteByte(_look.Color);
-            w.WriteByte((byte)_look.Hat);
+            w.WriteLook(_look);
         });
     }
 
@@ -244,6 +246,7 @@ public sealed class RaceClient : IRaceSession
         RaceInProgress = r.ReadBool();
         HostBotDifficulty = (BotDifficulty)Math.Min(r.ReadByte(), (byte)2);
         HostCatchUp = CatchUpPresets.From(r.ReadByte());
+        HostTimeOfDay = TimeOfDayRules.From(r.ReadByte());
         HostSeriesLength = Math.Max((int)r.ReadByte(), 1);
         HostCarCount = Math.Clamp((int)r.ReadByte(), 1, Protocol.MaxPlayers);
         var source = (TrackSource)Math.Min(r.ReadByte(), (byte)TrackSource.Random);
@@ -254,7 +257,7 @@ public sealed class RaceClient : IRaceSession
         {
             byte id = r.ReadByte();
             string name = r.ReadString();
-            CarLook look = CarLook.From(r.ReadByte(), r.ReadByte());
+            CarLook look = r.ReadLook();
             players.Add(new LobbyPlayer(id, name, look, r.ReadBool()));
         }
 
@@ -271,22 +274,23 @@ public sealed class RaceClient : IRaceSession
         int laps = r.ReadByte();
         float countdown = r.ReadFloat();
         CarParams parameters = r.ReadCarParams();
+        Daylight light = TimeOfDayRules.LightFrom(r.ReadByte());
         int count = r.ReadByte();
 
-        var world = new World(track, seed);
+        var world = new World(track, seed) { Light = light };
         RaceCar? local = null;
         int bots = 0;
         for (int i = 0; i < count; i++)
         {
             string name = r.ReadString();
             int jokerCooldown = r.ReadByte();
-            CarLook look = CarLook.From(r.ReadByte(), r.ReadByte());
+            CarLook look = r.ReadLook();
             byte owner = r.ReadByte();
             bool rottenEgg = r.ReadBool();
             if (owner == 0 && name.Length == 0) name = BotRoster.NameOf(bots, BotNames);
             if (owner == 0) bots++;
 
-            RaceCar car = world.AddCar(parameters);
+            RaceCar car = world.AddCar(CarClasses.Apply(parameters, look.Class));
             car.Name = name;
             car.Look = look;
             car.IsBot = owner == 0;
@@ -359,13 +363,14 @@ public sealed class RaceClient : IRaceSession
         for (int i = 0; i < count; i++)
         {
             RaceCar car = _world.Cars[i];
+            ushort source = r.ReadUShort();
             CarState state = r.ReadCarState(out float steer);
             int laps = r.ReadByte();
             int position = r.ReadByte();
             if (car != _local)
             {
                 if (!_buffers.TryGetValue(car.Id, out SnapshotBuffer? buffer)) _buffers[car.Id] = buffer = new SnapshotBuffer();
-                buffer.Add(tick, state, steer);
+                buffer.Add(source, state, steer);
             }
 
             _view.SetCar(car.Id, position, laps);
@@ -397,13 +402,7 @@ public sealed class RaceClient : IRaceSession
     /// </summary>
     private void AdvanceRenderClock()
     {
-        if (!_haveServerTick) return;
-
-        float target = _newestServerTick - InterpolationDelayTicks;
-        _renderTick += 1f;
-        float error = target - _renderTick;
-        if (MathF.Abs(error) > 20f) _renderTick = target;
-        else if (MathF.Abs(error) > 1.5f) _renderTick += error * 0.02f;
+        foreach (SnapshotBuffer buffer in _buffers.Values) buffer.AdvanceClock();
     }
 
     private void SendReliable(ByteWriter w, Action<ByteWriter> body)
@@ -417,11 +416,34 @@ public sealed class RaceClient : IRaceSession
     {
         private const int Capacity = 32;
         private readonly List<(uint Tick, CarState State, float Steer)> _entries = [];
+        private long _newest = -1;
 
-        public void Add(uint tick, CarState state, float steer)
+        /// <summary>Where this car is drawn on its driver's clock: trails the newest state by the interpolation delay.</summary>
+        public float RenderTick { get; private set; }
+
+        /// <summary>A state stamped with the driving game's tick (16 bits on the wire, unwrapped here). Repeats are skipped.</summary>
+        public void Add(ushort source, CarState state, float steer)
         {
-            _entries.Add((tick, state, steer));
+            long tick = _newest < 0 ? source : _newest + (short)(ushort)(source - (ushort)_newest);
+            if (tick <= _newest) return;
+            if (_newest < 0) RenderTick = tick - InterpolationDelayTicks;
+            _newest = tick;
+            _entries.Add(((uint)tick, state, steer));
             if (_entries.Count > Capacity) _entries.RemoveAt(0);
+        }
+
+        /// <summary>
+        /// One tick on: steady, corrected only slowly and not for small errors, since states arrive unevenly and
+        /// chasing every arrival makes the car visibly speed up and slow down.
+        /// </summary>
+        public void AdvanceClock()
+        {
+            if (_newest < 0) return;
+            float target = _newest - InterpolationDelayTicks;
+            RenderTick += 1f;
+            float error = target - RenderTick;
+            if (MathF.Abs(error) > 20f) RenderTick = target;
+            else if (MathF.Abs(error) > 1.5f) RenderTick += error * 0.02f;
         }
 
         public bool TrySample(float tick, out CarState state, out float steer)

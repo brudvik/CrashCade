@@ -269,6 +269,11 @@ public partial class TrackProps : Node3D
         };
         spin.AddChild(label);
 
+        // A soft patch on the road under the floating box.
+        MeshInstance3D blob = Toon.Blob(new Vector2(2.2f, 2.2f), 0.35f);
+        blob.Position = new Vector3(0, 0.08f - 1.1f, 0);
+        root.AddChild(blob);
+
         AddChild(root);
         _boxes.Add(new GiftBox(root, spin, row, index, _rng.NextSingle() * Mathf.Tau));
     }

@@ -53,8 +53,31 @@ public sealed class ClientSettings
     public int CarColor { get; set; }
     public int Hat { get; set; }
 
+    /// <summary>Garage: a <see cref="CrashCade.Sim.PaintPattern"/>, <see cref="CrashCade.Sim.StickerKind"/>, <see cref="CrashCade.Sim.WheelStyle"/> and <see cref="CrashCade.Sim.CarClass"/>.</summary>
+    public int Pattern { get; set; }
+    public int Sticker { get; set; }
+    public int Wheels { get; set; }
+    public int CarClass { get; set; }
+
+    /// <summary>When races are run, offline and when hosting: a <see cref="CrashCade.Sim.TimeOfDay"/> (0 day, 1 night, 2 random).</summary>
+    public int TimeOfDay { get; set; }
+
     /// <summary>The look the player chose, kept inside the palette and the hat list.</summary>
-    public CrashCade.Sim.CarLook Look => CrashCade.Sim.CarLook.From((byte)Math.Clamp(CarColor, 0, 255), (byte)Math.Clamp(Hat, 0, 255));
+    public CrashCade.Sim.CarLook Look => Unlocks.Allowed(CrashCade.Sim.CarLook.From(
+        Byte(CarColor), Byte(Hat), Byte(Pattern), Byte(Sticker), Byte(Wheels), Byte(CarClass)), Stats);
+
+    private static byte Byte(int value) => (byte)Math.Clamp(value, 0, 255);
+
+    /// <summary>Stores a look chosen in the menu or the garage.</summary>
+    public void SetLook(CrashCade.Sim.CarLook look)
+    {
+        CarColor = look.Color;
+        Hat = (int)look.Hat;
+        Pattern = (int)look.Pattern;
+        Sticker = (int)look.Sticker;
+        Wheels = (int)look.Wheels;
+        CarClass = (int)look.Class;
+    }
 
     /// <summary>
     /// The track choice offline and when hosting, as the menu lists it: 0 Lekerommet, 1 Kjøkkenet (the classics,

@@ -200,7 +200,7 @@ public class SandboxTests
         foreach (uint seed in Seeds(6, 31 + (uint)difficulty))
         {
             Track track = Sandbox(seed);
-            var race = new Race(track, new RaceSettings { Laps = 2, CountdownSeconds = 0.1f }, seed: (int)seed);
+            var race = new Race(track, new RaceSettings { Laps = 2, CountdownSeconds = 0.1f, FinishGraceSeconds = 120f }, seed: (int)seed);
             for (int i = 0; i < 4; i++) race.AddCar($"Bot{i}", new CarParams(), isBot: true, BotRoster.Profiles[i], BotSkill.For(difficulty));
             for (int i = 0; i < 240 * World.TickRate && race.Phase != RacePhase.Finished; i++)
             {

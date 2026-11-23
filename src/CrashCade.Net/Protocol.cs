@@ -9,7 +9,7 @@ namespace CrashCade.Net;
 public static class Protocol
 {
     /// <summary>Bump whenever a message layout changes; mismatched clients are turned away with a clear message.</summary>
-    public const ushort Version = 13;
+    public const ushort Version = 15;
     public const int DefaultPort = 7777;
     public const int MaxPlayers = 8;
     public const int MaxNameLength = 16;
@@ -373,7 +373,21 @@ public static class Codec
         car.SeriesTotal = Math.Clamp(r.ReadFloat(), 0f, 10000f);
     }
 
-    /// <summary>The host's car tuning, so everyone in the race drives the same car.</summary>
+    /// <summary>A car's look and class: colour, hat, pattern, sticker, wheels, class (one byte each).</summary>
+    public static void WriteLook(this ByteWriter w, CarLook look)
+    {
+        w.WriteByte(look.Color);
+        w.WriteByte((byte)look.Hat);
+        w.WriteByte((byte)look.Pattern);
+        w.WriteByte((byte)look.Sticker);
+        w.WriteByte((byte)look.Wheels);
+        w.WriteByte((byte)look.Class);
+    }
+
+    public static CarLook ReadLook(this ByteReader r) =>
+        CarLook.From(r.ReadByte(), r.ReadByte(), r.ReadByte(), r.ReadByte(), r.ReadByte(), r.ReadByte());
+
+    /// <summary>The host's car tuning; each car's class is applied on top of it (<see cref="CarClasses"/>).</summary>
     public static void WriteCarParams(this ByteWriter w, CarParams p)
     {
         w.WriteByte((byte)ParamFields.Length);

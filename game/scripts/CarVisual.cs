@@ -34,6 +34,13 @@ public partial class CarVisual : Node3D
     private MeshInstance3D _bubble = null!;
     private Node3D? _propeller;
     private Node3D? _hatNode;
+    private Node3D? _lamps;
+
+    /// <summary>Night race: head- and tail-lights on.</summary>
+    public void SetNight(bool night)
+    {
+        if (_lamps != null) _lamps.Visible = night;
+    }
     private Node3D? _rottenEgg;
     private Node3D[] _stinkPuffs = [];
     private bool _wasSpinning;
@@ -71,21 +78,38 @@ public partial class CarVisual : Node3D
     /// <summary>True while the tyres are sliding (drift or hard cornering), for skid marks and sound.</summary>
     public bool Skidding { get; private set; }
 
+    /// <summary>Engine note for the car class: higher for the light car, deeper for the bully (set by RaceVisuals).</summary>
+    public float EnginePitch { get; set; } = 1f;
+
+    /// <summary>Foot down on the grid: the engine revs and the car shakes.</summary>
+    public bool Revving { get; set; }
+
+    /// <summary>What the tyres roll on, for the rolling sound (set by RaceVisuals every frame).</summary>
+    public RoadSound Surface { get; set; }
+
+    /// <summary>Colour of the tyre smoke and drift dust: sand in the sandbox, white elsewhere (set per track).</summary>
+    public static Color DustColor { get; set; } = new(1f, 1f, 1f, 0.85f);
+
     public float Speed { get; private set; }
     public bool Drifting { get; private set; }
     public bool Boosting { get; private set; }
 
-    public void Build(Color color, string name, HatKind hat = HatKind.None)
+    /// <param name="look">Pattern, sticker and wheels from the garage (colour and hat come from the other parameters).</param>
+    /// <param name="number">The start number, for the number sticker.</param>
+    public void Build(Color color, string name, HatKind hat = HatKind.None, CarLook look = default, int number = 1)
     {
         Color = color;
-        var paint = Toon.Paint(color);
+        Material body = CarParts.Paint(color, look.Pattern);
+        Material paint = CarParts.PatternOnArches(look.Pattern) ? body : Toon.Paint(color);
         var accent = Toon.Paint(color.Lightened(0.55f));
         var dark = Toon.Material(new Color(0.12f, 0.1f, 0.15f), 0.9f);
         var glass = Toon.Paint(new Color(0.18f, 0.28f, 0.45f));
         var white = Toon.Material(new Color(0.98f, 0.98f, 0.96f), 0.4f);
         var hub = Toon.Material(new Color(0.95f, 0.92f, 0.85f), 0.4f);
 
-        _nameLabel = new Label3D
+        _nameLabel = new Node3D { Position = new Vector3(0, 3.3f, 0) };
+        AddChild(_nameLabel);
+        RearMirror.WithTwin(_nameLabel, () => new Label3D
         {
             Text = name,
             Font = UiTheme.Body,
@@ -96,10 +120,8 @@ public partial class CarVisual : Node3D
             PixelSize = 0.01f,
             Modulate = color.Lightened(0.3f),
             OutlineModulate = UiTheme.Ink,
-            Position = new Vector3(0, 3.3f, 0),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-        };
-        AddChild(_nameLabel);
+        });
 
         _contactShadow = ContactShadow();
         AddChild(_contactShadow);
@@ -110,7 +132,7 @@ public partial class CarVisual : Node3D
         _tilt.AddChild(_squash);
 
         // Body: a squashed sphere with chunky wheel arches.
-        _squash.AddChild(Part(new SphereMesh { Radius = 1f, Height = 2f }, paint, new Vector3(0, 0.78f, 0), scale: new Vector3(1.45f, 0.5f, 0.84f)));
+        _squash.AddChild(Part(new SphereMesh { Radius = 1f, Height = 2f }, body, new Vector3(0, 0.78f, 0), scale: new Vector3(1.45f, 0.5f, 0.84f)));
         foreach ((float x, float z) in WheelSpots())
         {
             _squash.AddChild(Part(new SphereMesh { Radius = 1f, Height = 2f }, paint, new Vector3(x, 0.72f, z * 1.02f), scale: new Vector3(0.55f, 0.36f, 0.3f)));
@@ -124,6 +146,44 @@ public partial class CarVisual : Node3D
         }
 
         _squash.AddChild(Part(new CylinderMesh { TopRadius = 0.12f, BottomRadius = 0.12f, Height = 0.35f }, Toon.Material(new Color(0.6f, 0.62f, 0.68f), 0.3f), new Vector3(-1.45f, 0.55f, 0.42f), new Vector3(0, 0, 90)));
+
+        // Stickers on both doors.
+        if (look.Sticker != StickerKind.None)
+        {
+            foreach (float side in new[] { -1f, 1f })
+            {
+                Node3D sticker = CarParts.Sticker(look.Sticker, number);
+                sticker.Position = new Vector3(-0.22f, 0.8f, side * 0.855f);
+                sticker.RotationDegrees = new Vector3(0, side > 0 ? 0 : 180, 0);
+                sticker.Scale = Vector3.One * 0.78f;
+                _squash.AddChild(sticker);
+            }
+        }
+
+        // Head- and tail-lights, lit only at night (SetNight).
+        _lamps = new Node3D { Name = "Lamps", Visible = false };
+        _squash.AddChild(_lamps);
+        var headGlow = Toon.Glow(new Color(1f, 0.95f, 0.75f), 3f);
+        var tailGlow = Toon.Glow(new Color(1f, 0.15f, 0.1f), 3f);
+        foreach (float z in new[] { -0.5f, 0.5f })
+        {
+            _lamps.AddChild(Part(new SphereMesh { Radius = 0.13f, Height = 0.26f }, headGlow, new Vector3(1.3f, 0.72f, z)));
+            _lamps.AddChild(Part(new SphereMesh { Radius = 0.1f, Height = 0.2f }, tailGlow, new Vector3(-1.42f, 0.78f, z * 0.85f)));
+        }
+
+        _lamps.AddChild(new SpotLight3D
+        {
+            Position = new Vector3(1.45f, 0.9f, 0),
+            RotationDegrees = new Vector3(-9, -90, 0),
+            LightColor = new Color(1f, 0.93f, 0.75f),
+            // Kept below the glow threshold on the road: brighter made the bloom show as blocks.
+            LightEnergy = 1.6f,
+            SpotRange = 26f,
+            SpotAngle = 32f,
+            SpotAttenuation = 1.2f,
+            SpotAngleAttenuation = 0.6f,
+            ShadowEnabled = false,
+        });
 
         _hatNode = CarHats.Build(hat, color, out _propeller);
         if (_hatNode != null) _squash.AddChild(_hatNode);
@@ -164,10 +224,7 @@ public partial class CarVisual : Node3D
         foreach ((float x, float z) in WheelSpots())
         {
             var pivot = new Node3D { Position = new Vector3(x, WheelRadius, z) };
-            var spinner = new Node3D();
-            spinner.AddChild(Part(new CylinderMesh { TopRadius = WheelRadius, BottomRadius = WheelRadius, Height = 0.38f }, dark, Vector3.Zero, new Vector3(90, 0, 0)));
-            spinner.AddChild(Part(new CylinderMesh { TopRadius = 0.2f, BottomRadius = 0.2f, Height = 0.42f }, hub, Vector3.Zero, new Vector3(90, 0, 0)));
-            spinner.AddChild(Part(new BoxMesh { Size = new Vector3(0.5f, 0.08f, 0.43f) }, hub, Vector3.Zero));
+            Node3D spinner = CarParts.WheelSpinner(look.Wheels, WheelRadius);
             pivot.AddChild(spinner);
             AddChild(pivot);
             spinners.Add(spinner);
@@ -291,7 +348,13 @@ public partial class CarVisual : Node3D
         Position = s.Position.ToGodot(s.Ground + _hop + _height);
         Rotation = new Vector3(0, Convert.HeadingToYaw(s.Heading), 0);
         UpdateSlope(s, delta);
-        if (_nameLabel != null) _nameLabel.Scale = Vector3.One * LabelScale;
+        if (_nameLabel != null)
+        {
+            // From behind or the driver's seat a car can be right in front of the camera: shrink its name as it
+            // comes closer, so it keeps about the same size on screen instead of filling it.
+            float near = NameCamera is { } eye ? Mathf.Clamp((GlobalPosition.DistanceTo(eye) - 2f) / 16f, 0.15f, 1f) : 1f;
+            _nameLabel.Scale = Vector3.One * (LabelScale * near);
+        }
 
         Vector3 velocity = s.Velocity.ToGodot();
         float speed = s.ForwardSpeed;
@@ -332,6 +395,18 @@ public partial class CarVisual : Node3D
         AnimateSpring(delta);
 
         _smoke.Emitting = Skidding;
+        _smoke.Color = DustColor;
+        // A drift kicks up a bigger cloud than a slide.
+        _smoke.ScaleAmountMax = Drifting ? 1.25f : 0.75f;
+
+        // Stacked boosts burn bigger and longer.
+        float stack = Mathf.Clamp((s.BoostTime - 0.7f) / 1.6f, 0f, 1f);
+        _flame.ScaleAmountMin = 0.25f * (1f + stack);
+        _flame.ScaleAmountMax = 0.5f * (1f + stack * 1.3f);
+        _flame.InitialVelocityMax = 10f + stack * 7f;
+
+        // Revving on the grid: a nervous little shake.
+        _squash.Position = Revving && Speed < 1f ? new Vector3(_rng.NextSingle() - 0.5f, _rng.NextSingle(), _rng.NextSingle() - 0.5f) * 0.05f : Vector3.Zero;
         int tier = s.DriftTier(p);
         _sparks.Emitting = tier > 0;
         _sparks.Color = tier >= 2 ? Tier2Spark : Tier1Spark;
@@ -445,11 +520,14 @@ public partial class CarVisual : Node3D
     private Node3D? _magnet;
     private Node3D? _ink;
 
-    private Label3D? _nameLabel;
+    private Node3D? _nameLabel;
 
     /// <summary>Hides the name over the car (the player's own, when the camera is right behind it in a tunnel).</summary>
     /// <summary>Name labels are made to be read from high above; from behind or the driver's seat they are much closer, so smaller.</summary>
     public static float LabelScale = 1f;
+
+    /// <summary>Where the camera is when it is low (from behind, driver's view), so near names can shrink; null from above.</summary>
+    public static Vector3? NameCamera;
 
     public void SetNameVisible(bool visible)
     {
@@ -723,4 +801,28 @@ void fragment() {
             InitialVelocityMax = 1.5f,
         };
     }
+}
+
+/// <summary>What a car's tyres roll on, for its rolling sound.</summary>
+public enum RoadSound
+{
+    Road,
+
+    /// <summary>A bridge or the overpass deck: hollow, clattering.</summary>
+    Deck,
+
+    /// <summary>Butter, soap or yolk: squelchy.</summary>
+    Slick,
+
+    /// <summary>Syrup: sticky.</summary>
+    Sticky,
+
+    /// <summary>The digger's sand heap.</summary>
+    Sand,
+
+    /// <summary>Inside a tunnel: the engine echoes.</summary>
+    Tunnel,
+
+    /// <summary>Wet road: in the water channel or under the shower.</summary>
+    Water,
 }

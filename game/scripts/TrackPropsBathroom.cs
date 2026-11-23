@@ -516,9 +516,11 @@ public partial class TrackProps
             // Foam: soft white blobs drifting slowly.
             float foam = sin(p.x * 0.37 + TIME * 0.15) * sin(p.y * 0.41 - TIME * 0.1) + sin(p.x * 0.17 + p.y * 0.23) * 0.7;
             if (foam > 0.95) c = vec3(0.96, 0.98, 1.0);
+            // Sparkles where the ripples catch the light, and the sky reflected at low angles.
+            float glint = smoothstep(0.96, 0.99, sin(p.x * 2.3 + TIME * 1.9 + ripple) * sin(p.y * 2.1 - TIME * 1.4));
             ALBEDO = c;
-            ROUGHNESS = 0.15;
-            EMISSION = c * toon_ambient(vec3(0.0, 1.0, 0.0));
+            ROUGHNESS = 0.05;
+            EMISSION = c * toon_ambient(vec3(0.0, 1.0, 0.0)) + (vec3(glint) * 0.8 + vec3(0.8, 0.92, 1.0) * toon_fresnel(NORMAL, VIEW) * 0.5) * night_tint;
         }
         """;
 }

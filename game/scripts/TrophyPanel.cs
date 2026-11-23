@@ -45,7 +45,8 @@ public partial class TrophyPanel : CanvasLayer
             Color color = done ? UiTheme.Gold : new Color(0.6f, 0.62f, 0.75f);
             grid.AddChild(new Label { Text = (done ? "★ " : "") + Loc.T(trophy.Title), CustomMinimumSize = new Vector2(230, 0), LabelSettings = UiTheme.Shout(24, color) });
             string what = Trophies.Describe(trophy);
-            if (trophy.Hat != CrashCade.Sim.HatKind.None) what += "  ·  " + Loc.F("låser opp: {0}", Loc.T(CarHats.NameOf(trophy.Hat)));
+            List<string> opens = Unlocks.OpenedBy(trophy);
+            if (opens.Count > 0) what += "  ·  " + Loc.F("låser opp: {0}", string.Join(", ", opens));
             grid.AddChild(new Label
             {
                 Text = what,

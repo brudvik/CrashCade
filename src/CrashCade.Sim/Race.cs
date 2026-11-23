@@ -96,7 +96,10 @@ public sealed class Race : IRaceView
     {
         World = new World(track, seed);
         Settings = settings ?? new RaceSettings();
+        _seed = seed;
     }
+
+    private readonly int _seed;
 
     public World World { get; }
     public RaceSettings Settings { get; }
@@ -131,8 +134,11 @@ public sealed class Race : IRaceView
 
     public void Step()
     {
+        float timeToGo = Phase == RacePhase.Countdown ? CountdownRemaining : -RaceTime;
         foreach (RaceCar car in World.Cars)
         {
+            if (Phase != RacePhase.Finished) StartLine.Track(car, car.Input, timeToGo, _seed);
+
             // The horn works on the grid too, and after the finish.
             bool horn = car.Input.Horn;
             if (Phase == RacePhase.Countdown) car.Input = new CarInput(0f, 0f, 0f, false, false, Horn: horn);

@@ -58,7 +58,8 @@ public partial class GameAudio : Node
 
         _music = new AudioStreamPlayer { Stream = LoadTheme() ?? Synth.ToWav(Synth.Music(), loop: true), Bus = MusicBus, VolumeDb = _musicVolume };
         AddChild(_music);
-        _music.Play();
+        // Not started here: the logo intro starts it on the impact (Main starts it when there is no intro),
+        // or it would play while the game loads and then start over.
     }
 
     public override void _ExitTree()
@@ -119,10 +120,10 @@ public partial class GameAudio : Node
         if (bus != MusicBus) AudioServer.SetBusMute(index, volume <= 0.001f);
     }
 
-    /// <summary>Quieter music during races, a bit louder in menus.</summary>
+    /// <summary>A little quieter during races than in menus (but still clearly there over the engines).</summary>
     public void SetMusicForRace(bool racing, float delta)
     {
-        float target = racing ? -19f : -14f;
+        float target = racing ? -15.5f : -13.5f;
         _musicVolume = Mathf.Lerp(_musicVolume, target, 1f - Mathf.Exp(-2f * delta));
         _music.VolumeDb = _musicVolume;
     }
@@ -292,8 +293,15 @@ public partial class GameAudio : Node
         private readonly AudioStreamPlayer3D _engine;
         private readonly AudioStreamPlayer3D _squeal;
         private readonly Random _rng = new();
+        /// <summary>How loud the rolling sound on each surface is next to the engine (kept low so the music carries).</summary>
+        private const float SurfaceLevel = 0.6f;
+
         private float _frequency = 55f;
         private float _phase, _phase2, _lowPass;
+        private float _noise, _rumble, _click, _clickAt, _wobble;
+        private readonly float[] _echo = new float[MixRate / 9];
+        private int _echoIndex;
+        private float _revTime;
         private float _squealVolume = -60f;
 
         public CarSound(CarVisual car, bool local, AudioStream skid, string bus)
@@ -327,6 +335,14 @@ public partial class GameAudio : Node
         {
             if (!IsInstanceValid(_car) || !IsInstanceValid(_engine)) return;
             float target = (55f + _car.Speed * 3.2f) * (_car.Boosting ? 1.18f : 1f);
+            if (_car.Revving)
+            {
+                // Blipping the throttle on the grid.
+                _revTime += delta;
+                target = 95f + 45f * (0.5f + 0.5f * MathF.Sin(_revTime * 9f));
+            }
+
+            target *= _car.EnginePitch;
             _frequency = Mathf.Lerp(_frequency, target, 1f - Mathf.Exp(-8f * delta));
             FillEngine();
 
@@ -346,7 +362,11 @@ public partial class GameAudio : Node
 
             float speedFactor = Mathf.Clamp(_car.Speed / 30f, 0f, 1.3f);
             float cutoff = 0.08f + speedFactor * 0.22f;
-            float amplitude = 0.22f + speedFactor * 0.22f;
+            float amplitude = (0.22f + speedFactor * 0.22f) * (_car.Revving ? 1.25f : 1f);
+            RoadSound surface = _car.Surface;
+            float roll = Mathf.Clamp(_car.Speed / 25f, 0f, 1.2f);
+            // Deck planks pass under the wheels about every 1.3 m.
+            float clickEvery = _car.Speed > 1f ? MixRate * 1.3f / _car.Speed : float.MaxValue;
             var buffer = new Vector2[frames];
             for (int i = 0; i < frames; i++)
             {
@@ -360,6 +380,51 @@ public partial class GameAudio : Node
                 float raw = saw * 0.45f + sub * 0.3f + buzz * 0.12f + (_rng.NextSingle() - 0.5f) * 0.06f;
                 _lowPass += (raw - _lowPass) * cutoff;
                 float v = _lowPass * amplitude;
+
+                // The tyres on what they roll on.
+                float white = _rng.NextSingle() * 2f - 1f;
+                switch (surface)
+                {
+                    case RoadSound.Deck:
+                        _clickAt += 1f;
+                        if (_clickAt >= clickEvery)
+                        {
+                            _clickAt = 0f;
+                            _click = 1f;
+                        }
+
+                        _click *= 0.985f;
+                        _rumble += (white - _rumble) * 0.03f;
+                        v += (_click * white * 0.35f + _rumble * 0.6f) * roll * SurfaceLevel;
+                        break;
+                    case RoadSound.Slick:
+                        _wobble += 7f / MixRate;
+                        _noise += (white - _noise) * (0.02f + 0.03f * (0.5f + 0.5f * MathF.Sin(_wobble * MathF.Tau)));
+                        v += _noise * 0.9f * roll * SurfaceLevel;
+                        break;
+                    case RoadSound.Sticky:
+                        _rumble += (white - _rumble) * 0.008f;
+                        v += _rumble * 1.4f * roll * SurfaceLevel;
+                        break;
+                    case RoadSound.Sand:
+                        _noise += (white - _noise) * 0.5f;
+                        v += (white - _noise) * 0.22f * roll * SurfaceLevel;
+                        break;
+                    case RoadSound.Water:
+                        _noise += (white - _noise) * 0.25f;
+                        v += _noise * 0.3f * roll * SurfaceLevel * (_rng.NextSingle() < 0.002f ? 3f : 1f);
+                        break;
+                }
+
+                if (surface == RoadSound.Tunnel)
+                {
+                    // A short echo off the round walls.
+                    float echoed = _echo[_echoIndex];
+                    _echo[_echoIndex] = v + echoed * 0.35f;
+                    _echoIndex = (_echoIndex + 1) % _echo.Length;
+                    v = v * 1.15f + echoed * 0.55f;
+                }
+
                 buffer[i] = new Vector2(v, v);
             }
 

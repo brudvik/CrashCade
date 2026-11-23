@@ -95,6 +95,9 @@ public enum CarEvents : long
 
     /// <summary>Ploughing through the digger's heap of sand (every tick it is).</summary>
     DeepSand = 1L << 38,
+
+    /// <summary>Hit the throttle right on "GO": a rocket start (<see cref="StartLine"/>).</summary>
+    RocketStart = 1L << 39,
 }
 
 /// <summary>What kind of knock a car took, from its own point of view.</summary>

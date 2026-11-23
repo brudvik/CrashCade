@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="CrashCade"
-config/version="0.10.0"
+config/version="0.11.0"
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://assets/logo/crashcade-ikon.png"
@@ -34,3 +34,15 @@ project/solution_directory="../"
 [rendering]
 
 anti_aliasing/quality/screen_space_aa=1
+environment/glow/upscale_mode=1
+
+[shader_globals]
+
+night_tint={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
+toon_halftone={
+"type": "float",
+"value": 1.0
+}

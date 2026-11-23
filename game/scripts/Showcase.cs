@@ -39,14 +39,14 @@ public partial class Showcase : Node3D
 
     private void Sync(IReadOnlyList<(string Name, CarLook Look)> wanted)
     {
-        var keys = wanted.Select(w => $"{w.Name}|{w.Look.Color}|{w.Look.Hat}").ToList();
+        var keys = wanted.Select(w => $"{w.Name}|{w.Look}").ToList();
         if (keys.SequenceEqual(_cars.Select(c => c.Key))) return;
 
         Clear();
         for (int i = 0; i < wanted.Count; i++)
         {
             var visual = new CarVisual { Name = $"Showcase{i}" };
-            visual.Build(Palette.Car(wanted[i].Look.Color), wanted[i].Name, wanted[i].Look.Hat);
+            visual.Build(Palette.Car(wanted[i].Look.Color), wanted[i].Name, wanted[i].Look.Hat, wanted[i].Look, i + 1);
             AddChild(visual);
             _cars.Add((keys[i], visual));
         }

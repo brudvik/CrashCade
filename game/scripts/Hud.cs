@@ -17,6 +17,13 @@ public partial class Hud : CanvasLayer
 
     private Label _position = null!;
     private Label _positionTotal = null!;
+    private Label _gaps = null!;
+    private ThreatArrows _threats = null!;
+    private float _gapAhead = -1f, _gapBehind = -1f;
+    private float _gapSpeed = 25f;
+
+    /// <summary>Balls and magnets coming for the player (where on screen); shown as arrows at the edge or marks over them.</summary>
+    public void SetThreats(IReadOnlyList<Vector2> onScreen) => _threats.Set(onScreen);
     private Label _lap = null!;
     private Label _times = null!;
     private Label _speed = null!;
@@ -81,6 +88,10 @@ public partial class Hud : CanvasLayer
         AddChild(_position);
         _positionTotal = new Label { Position = new Vector2(30, 98), LabelSettings = UiTheme.Shout(24, Colors.White) };
         AddChild(_positionTotal);
+        _gaps = new Label { Position = new Vector2(30, 136), LabelSettings = UiTheme.Shout(20, Colors.White) };
+        AddChild(_gaps);
+        _threats = new ThreatArrows { AnchorRight = 1, AnchorBottom = 1, MouseFilter = Control.MouseFilterEnum.Ignore };
+        AddChild(_threats);
 
         _lap = new Label { Position = new Vector2(130, 18), LabelSettings = UiTheme.Shout(36, Colors.White) };
         AddChild(_lap);
@@ -97,6 +108,8 @@ public partial class Hud : CanvasLayer
         };
         AddChild(_minimap);
 
+        BuildCameraPicker();
+
         _center = CenteredLabel(UiTheme.Shout(150, Colors.White, comic: true), -330, -130);
         _subCenter = CenteredLabel(UiTheme.Shout(34, UiTheme.Gold), -130, -80);
 
@@ -112,6 +125,93 @@ public partial class Hud : CanvasLayer
         BuildDriveCluster();
         BuildItemSlot();
         BuildResults();
+    }
+
+    /// <summary>A camera button was clicked (a <see cref="CameraView"/>).</summary>
+    public event Action<int>? CameraChosen;
+
+    private readonly List<Button> _cameraButtons = [];
+    private Control _cameraPicker = null!;
+    private Label _cameraHint = null!;
+    private int _shownCamera = -1;
+    private StyleBoxFlat _cameraOn = null!;
+    private StyleBoxFlat _cameraOff = null!;
+    private StyleBoxFlat _cameraHover = null!;
+
+    /// <summary>The three cameras side by side under the minimap: the one in use lit up, the key to switch under them.</summary>
+    private void BuildCameraPicker()
+    {
+        _cameraPicker = new VBoxContainer
+        {
+            AnchorLeft = 1, AnchorRight = 1,
+            OffsetLeft = -250, OffsetRight = -20, OffsetTop = 222, OffsetBottom = 282,
+        };
+        _cameraPicker.AddThemeConstantOverride("separation", 2);
+        AddChild(_cameraPicker);
+        var bar = new PanelContainer();
+        var barStyle = new StyleBoxFlat { BgColor = new Color(0.08f, 0.06f, 0.14f, 0.82f), BorderColor = UiTheme.Ink };
+        barStyle.SetCornerRadiusAll(10);
+        barStyle.SetBorderWidthAll(2);
+        barStyle.SetContentMarginAll(3);
+        bar.AddThemeStyleboxOverride("panel", barStyle);
+        _cameraPicker.AddChild(bar);
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 3);
+        bar.AddChild(row);
+        _cameraOn = new StyleBoxFlat { BgColor = UiTheme.Gold };
+        _cameraOn.SetCornerRadiusAll(7);
+        _cameraOff = new StyleBoxFlat { BgColor = new Color(1, 1, 1, 0f) };
+        _cameraOff.SetCornerRadiusAll(7);
+        _cameraHover = new StyleBoxFlat { BgColor = new Color(1, 1, 1, 0.12f) };
+        _cameraHover.SetCornerRadiusAll(7);
+        string[] shortNames = ["Ovenfra", "Bakfra", "Fører"];
+        for (int i = 0; i < shortNames.Length; i++)
+        {
+            int view = i;
+            var button = new Button
+            {
+                Text = Loc.T(shortNames[i]),
+                FocusMode = Control.FocusModeEnum.None,
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                CustomMinimumSize = new Vector2(0, 28),
+                TooltipText = Loc.T(FollowCamera.ViewNames[i]),
+            };
+            button.AddThemeFontSizeOverride("font_size", 15);
+            button.Pressed += () => CameraChosen?.Invoke(view);
+            row.AddChild(button);
+            _cameraButtons.Add(button);
+        }
+
+        _cameraHint = new Label
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            LabelSettings = new LabelSettings { Font = UiTheme.Body, FontSize = 13, OutlineSize = 4, OutlineColor = UiTheme.Ink, FontColor = new Color(1, 1, 1, 0.8f) },
+        };
+        _cameraPicker.AddChild(_cameraHint);
+    }
+
+    /// <summary>Shows which camera is in use (called every frame; only changes the buttons when it changes).</summary>
+    public void SetCamera(int view)
+    {
+        _cameraHint.Text = Loc.F("{0} / R3 bytter kamera", GameInput.Describe(GameInput.CycleCamera));
+        if (view == _shownCamera) return;
+        bool first = _shownCamera < 0;
+        _shownCamera = view;
+        for (int i = 0; i < _cameraButtons.Count; i++)
+        {
+            bool on = i == view;
+            Button button = _cameraButtons[i];
+            button.AddThemeStyleboxOverride("normal", on ? _cameraOn : _cameraOff);
+            button.AddThemeStyleboxOverride("hover", on ? _cameraOn : _cameraHover);
+            button.AddThemeStyleboxOverride("pressed", _cameraOn);
+            foreach (string colour in new[] { "font_color", "font_hover_color", "font_pressed_color" })
+            {
+                button.AddThemeColorOverride(colour, on ? UiTheme.Ink : new Color(0.85f, 0.87f, 1f));
+            }
+
+            button.AddThemeConstantOverride("outline_size", on ? 0 : 4);
+            if (on && !first) Pop(_cameraButtons[i], 1.3f);
+        }
     }
 
     /// <summary>The player's best lap on this track (from earlier races), shown next to this race's best; null if none.</summary>
@@ -181,6 +281,8 @@ public partial class Hud : CanvasLayer
         _position.LabelSettings.FontColor = UiTheme.PositionColor(position);
         _positionTotal.Text = Loc.F("AV {0}", count);
 
+        UpdateGaps(race, player);
+
         int lap = Math.Min(player.Laps.LapsCompleted + 1, race.Laps);
         if (lap != _shownLap)
         {
@@ -191,6 +293,10 @@ public partial class Hud : CanvasLayer
         _lap.Text = Loc.F("RUNDE {0}/{1}", lap, race.Laps);
         _times.Text = Loc.F("{0}   Beste: {1}", FormatTime(race.RaceTime), FormatTime(player.BestLapTime))
             + (TrackRecord is { } record ? "   " + Loc.F("Rekord: {0}", FormatTime(record)) : "");
+
+        // The key hints are for the start: well into the race they step back, so the track shows through.
+        float hintAlpha = race.Phase == RacePhase.Racing && race.RaceTime > 20f ? 0.35f : 1f;
+        _help.Modulate = _help.Modulate.Lerp(new Color(1, 1, 1, hintAlpha), 0.05f);
 
         UpdatePoints(player);
         UpdateCenterText(race, player, position);
@@ -359,6 +465,53 @@ public partial class Hud : CanvasLayer
         Tween tween = label.CreateTween();
         tween.TweenInterval(1.3f);
         tween.TweenProperty(label, "modulate:a", 0f, 0.35f);
+        tween.TweenCallback(Callable.From(label.QueueFree));
+    }
+
+    /// <summary>
+    /// Seconds to the car ahead and to the one behind, from the distance between them at the player's own
+    /// (smoothed) speed: enough to know whether to attack or to defend.
+    /// </summary>
+    private void UpdateGaps(IRaceView race, RaceCar player)
+    {
+        if (race.Phase != RacePhase.Racing || player.Finished)
+        {
+            _gaps.Text = "";
+            return;
+        }
+
+        IReadOnlyList<RaceStanding> standings = race.Standings();
+        int index = standings.ToList().FindIndex(s => s.Car == player);
+        _gapSpeed = Mathf.Lerp(_gapSpeed, Mathf.Max(player.State.Velocity.Length(), 15f), 0.02f);
+        float Gap(RaceCar other) => MathF.Abs(other.Laps.RaceDistance - player.Laps.RaceDistance) / _gapSpeed;
+        RaceCar? ahead = index > 0 && !standings[index - 1].Car.Finished ? standings[index - 1].Car : null;
+        RaceCar? behind = index >= 0 && index + 1 < standings.Count ? standings[index + 1].Car : null;
+        _gapAhead = ahead == null ? -1f : _gapAhead < 0f ? Gap(ahead) : Mathf.Lerp(_gapAhead, Gap(ahead), 0.1f);
+        _gapBehind = behind == null ? -1f : _gapBehind < 0f ? Gap(behind) : Mathf.Lerp(_gapBehind, Gap(behind), 0.1f);
+        string text = "";
+        if (_gapAhead >= 0f) text += Loc.F("↑ {0:0.0} s", _gapAhead);
+        if (_gapBehind >= 0f) text += (text.Length > 0 ? "\n" : "") + Loc.F("↓ {0:0.0} s", _gapBehind);
+        _gaps.Text = text;
+        // Someone right behind: the gap goes red, time to defend.
+        _gaps.LabelSettings.FontColor = _gapBehind is >= 0f and < 0.6f ? new Color(1f, 0.5f, 0.45f) : new Color(0.9f, 0.93f, 1f);
+    }
+
+    /// <summary>The first car over the line: its name big at the top for a moment.</summary>
+    public void WinnerBanner(string name, Color color)
+    {
+        var label = new Label
+        {
+            Text = Loc.F("{0} VINNER!", name.ToUpperInvariant()),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AnchorLeft = 0, AnchorRight = 1, OffsetTop = 120, OffsetBottom = 230,
+            LabelSettings = UiTheme.Shout(name.Length > 12 ? 64 : 84, color, comic: true),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        AddChild(label);
+        Callable.From(() => Pop(label, 1.8f)).CallDeferred();
+        Tween tween = label.CreateTween();
+        tween.TweenInterval(2.2f);
+        tween.TweenProperty(label, "modulate:a", 0f, 0.5f);
         tween.TweenCallback(Callable.From(label.QueueFree));
     }
 
@@ -553,10 +706,53 @@ public partial class Hud : CanvasLayer
     /// <summary>A drift or slipstream was earned with the store full (called by the game from the car's events).</summary>
     public void BoostWasted() => Notice(Loc.T("BOOSTLAGERET ER FULLT!"), new Color(1f, 0.55f, 0.5f));
 
+    private float _boostIdleSince = -1f;
+    private float _lastBoostNudge = -100f;
+
+    /// <summary>Boosts saved up and not fired for a while (sooner with a full store): the boost slots and their key blink.</summary>
+    private void RemindOfBoosts(CarState s, int charges, bool fired)
+    {
+        float now = Time.GetTicksMsec() / 1000f;
+        if (charges == 0 || fired || s.BoostTime > 0f || _boostIdleSince < 0f) _boostIdleSince = now;
+        float wait = charges >= _boostSlots.Length ? 5f : 9f;
+        if (charges == 0 || now - _boostIdleSince < wait || now - _lastBoostNudge < wait) return;
+
+        _lastBoostNudge = now;
+        var glow = new Color(1.9f, 1.7f, 0.55f);
+        foreach (Control control in _boostSlots.Cast<Control>().Append(_boostKey))
+        {
+            Tween tween = control.CreateTween();
+            for (int k = 0; k < 3; k++)
+            {
+                tween.TweenProperty(control, "modulate", glow, 0.12f);
+                tween.TweenProperty(control, "modulate", Colors.White, 0.2f);
+            }
+        }
+
+        if (charges >= _boostSlots.Length) Wave();
+        else for (int i = 0; i < charges; i++) Pop(_boostSlots[i], 1.25f);
+    }
+
+    /// <summary>A wave from left to right over the gift and boost slots: each grows to 1.5× and back, one after the other.</summary>
+    private void Wave()
+    {
+        Control[] slots = [.. _giftSlots, .. _boostSlots];
+        for (int i = 0; i < slots.Length; i++)
+        {
+            Control slot = slots[i];
+            slot.PivotOffset = slot.Size / 2f;
+            Tween tween = slot.CreateTween();
+            tween.TweenInterval(i * 0.09f);
+            tween.TweenProperty(slot, "scale", Vector2.One * 1.5f, 0.16f).SetTrans(Tween.TransitionType.Sine).SetEase(Tween.EaseType.Out);
+            tween.TweenProperty(slot, "scale", Vector2.One, 0.26f).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
+        }
+    }
+
     private void UpdateBoosts(RaceCar player)
     {
         CarState s = player.State;
         int charges = Math.Clamp(s.BoostCharges, 0, _boostSlots.Length);
+        RemindOfBoosts(s, charges, fired: _shownCharges >= 0 && charges < _shownCharges);
         if (_shownCharges >= 0 && charges > _shownCharges)
         {
             int added = charges - _shownCharges;
@@ -567,6 +763,8 @@ public partial class Hud : CanvasLayer
 
         if (charges != _shownCharges)
         {
+            // The store just filled up: the wave says so right away.
+            if (_shownCharges >= 0 && charges == _boostSlots.Length && _shownCharges < charges) Wave();
             for (int i = 0; i < _boostSlots.Length; i++)
             {
                 bool full = i < charges;
@@ -643,7 +841,7 @@ public partial class Hud : CanvasLayer
         _catchUp.Scale = new Vector2(pulse, pulse);
 
         float slip = player.Params.SlipstreamTime > 0f ? s.SlipCharge / player.Params.SlipstreamTime : 0f;
-        _slipMeter.Visible = slip > 0.05f;
+        _slipMeter.Visible = slip > 0.05f && !player.Finished;
         _slipFill.OffsetRight = 3f + (220f - 6f) * Mathf.Clamp(slip, 0f, 1f);
     }
 
@@ -786,7 +984,7 @@ public partial class Hud : CanvasLayer
     {
         CarState s = player.State;
         CarParams p = player.Params;
-        _driftMeter.Visible = s.Drifting;
+        _driftMeter.Visible = s.Drifting && !player.Finished;
         float fill = Mathf.Clamp(s.DriftTime / p.DriftTier2Time, 0f, 1f);
         _driftFill.AnchorRight = fill;
         _driftFill.OffsetRight = -4f * (1f - fill);
@@ -805,6 +1003,10 @@ public partial class Hud : CanvasLayer
         _notices.Visible = !finished;
         foreach (Panel slot in _giftSlots) slot.Visible = !finished;
         foreach (Panel slot in _boostSlots) slot.Visible = !finished;
+        _cameraPicker.Visible = !finished;
+        _gaps.Visible = !finished;
+        _threats.Visible = !finished;
+        _help.Visible = !finished;
         _minimap.Visible = !finished;
         _lap.Visible = !finished;
         _times.Visible = !finished;
@@ -1092,5 +1294,60 @@ public partial class Minimap : Control
             DrawCircle(position, r + 3f, local ? Colors.White : UiTheme.Ink);
             DrawCircle(position, r, color);
         }
+    }
+}
+
+/// <summary>
+/// Warnings for things coming at the player: an arrow at the screen edge pointing at a ball or magnet car that is
+/// off screen, or a pulsing "!" over it when it is in view.
+/// </summary>
+public partial class ThreatArrows : Control
+{
+    private readonly List<Vector2> _points = [];
+
+    public void Set(IReadOnlyList<Vector2> points)
+    {
+        if (_points.Count == 0 && points.Count == 0) return;
+        _points.Clear();
+        _points.AddRange(points);
+        QueueRedraw();
+    }
+
+    public override void _Draw()
+    {
+        if (_points.Count == 0) return;
+        Vector2 size = Size;
+        Vector2 centre = size / 2f;
+        float pulse = 1f + 0.15f * Mathf.Sin(Time.GetTicksMsec() / 1000f * 12f);
+        var red = new Color(1f, 0.3f, 0.25f);
+        const float margin = 60f;
+        foreach (Vector2 p in _points)
+        {
+            bool inside = p.X > margin && p.X < size.X - margin && p.Y > margin && p.Y < size.Y - margin;
+            if (inside)
+            {
+                Vector2 at = p - new Vector2(0, 46f);
+                DrawCircle(at, 17f * pulse, UiTheme.Ink);
+                DrawCircle(at, 13f * pulse, red);
+                DrawString(UiTheme.Comic, at + new Vector2(-5f, 9f), "!", HorizontalAlignment.Left, -1, 24, Colors.White);
+                continue;
+            }
+
+            // Off screen: an arrow on the edge, pointing at it.
+            // The arrow stays clear of the driving cluster at the bottom.
+            Vector2 direction = (p - centre).Normalized();
+            float down = size.Y / 2f - 150f;
+            float scale = Mathf.Min((size.X / 2f - margin) / Mathf.Max(Mathf.Abs(direction.X), 0.001f),
+                (direction.Y > 0f ? down : size.Y / 2f - margin) / Mathf.Max(Mathf.Abs(direction.Y), 0.001f));
+            Vector2 tip = centre + direction * scale;
+            Vector2 side = new Vector2(-direction.Y, direction.X);
+            // A long, narrow arrowhead with a notch, so which way it points is plain.
+            Vector2[] arrow = [tip + direction * 30f * pulse, tip - direction * 14f + side * 15f, tip - direction * 4f, tip - direction * 14f - side * 15f];
+            DrawColoredPolygon(arrow, UiTheme.Ink);
+            Vector2[] inner = [tip + direction * 23f * pulse, tip - direction * 9f + side * 10f, tip - direction * 1f, tip - direction * 9f - side * 10f];
+            DrawColoredPolygon(inner, red);
+        }
+
+        QueueRedraw();
     }
 }

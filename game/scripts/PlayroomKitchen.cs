@@ -247,6 +247,10 @@ public partial class Playroom
         root.AddChild(Mesh(new TorusMesh { InnerRadius = 2f, OuterRadius = 3f }, glaze, new Vector3(-6f, 5.5f, 0), new Vector3(90, 0, 0)));
         root.AddChild(Mesh(new CylinderMesh { TopRadius = 2.5f, BottomRadius = 3.2f, Height = 1f }, Toon.Material(new Color(0.98f, 0.96f, 0.9f), 0.25f), new Vector3(0, 10.2f, 0)));
         root.AddChild(Mesh(new SphereMesh { Radius = 0.9f, Height = 1.8f }, glaze, new Vector3(0, 11.2f, 0)));
+        // Steam curling out of the spout.
+        CpuParticles3D steam = Steam(2.2f);
+        steam.Position = new Vector3(8.6f, 8.4f, 0);
+        root.AddChild(steam);
         for (int i = 0; i < 6; i++)
         {
             float a = i * Mathf.Tau / 6f;
@@ -276,6 +280,9 @@ public partial class Playroom
         root.AddChild(Mesh(new CylinderMesh { TopRadius = 6f, BottomRadius = 5.6f, Height = 5f }, steel, new Vector3(0, 2.5f, 0)));
         root.AddChild(Mesh(new CylinderMesh { TopRadius = 5.5f, BottomRadius = 5.5f, Height = 0.05f }, Toon.Material(new Color(0.95f, 0.65f, 0.3f), 0.3f), new Vector3(0, 4.3f, 0)));
         root.AddChild(Mesh(new BoxMesh { Size = new Vector3(10f, 0.8f, 1.4f) }, Toon.Material(new Color(0.15f, 0.15f, 0.18f), 0.5f), new Vector3(10.5f, 4.3f, 0)));
+        CpuParticles3D steam = Steam(7f);
+        steam.Position = new Vector3(0, 4.6f, 0);
+        root.AddChild(steam);
         return root;
     }
 
@@ -301,8 +308,8 @@ public partial class Playroom
             float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
             c = mix(grout, c, step(0.02, edge));
             ALBEDO = c;
-            ROUGHNESS = 0.4;
-            EMISSION = c * toon_ambient(vec3(0.0, 1.0, 0.0));
+            ROUGHNESS = 0.2;
+            EMISSION = c * toon_ambient(vec3(0.0, 1.0, 0.0)) + vec3(1.0, 0.95, 0.85) * toon_fresnel(NORMAL, VIEW) * 0.25 * night_tint;
         }
         """;
 }
