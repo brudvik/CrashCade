@@ -156,6 +156,17 @@ public partial class SettingsPanel : CanvasLayer
         Row(grid, "Musikk", Toggle(_settings.MusicOn, on => _settings.MusicOn = on));
         Row(grid, "Musikkvolum", Volume(_settings.MusicVolume, v => _settings.MusicVolume = v));
         Row(grid, "Lydeffekter", Volume(_settings.SfxVolume, v => _settings.SfxVolume = v));
+        var kind = new OptionButton();
+        kind.AddItem(Loc.T("Innspilte"));
+        kind.AddItem(Loc.T("Syntetiske"));
+        kind.Selected = _settings.RecordedSounds ? 0 : 1;
+        kind.TooltipText = Loc.T("Motor, smell og klikk: innspilte lyder eller de som lages i spillet");
+        kind.ItemSelected += index =>
+        {
+            _settings.RecordedSounds = index == 0;
+            Changed?.Invoke();
+        };
+        Row(grid, "Motor og smell", kind);
         return grid;
     }
 

@@ -3,7 +3,10 @@ using Godot;
 namespace CrashCade.Game;
 
 /// <summary>
-/// All audio: music, one-shot effects and a synthesised engine + tyre squeal per car.
+/// All audio: music, one-shot effects and an engine + tyre squeal per car. With <see cref="Recorded"/> (the
+/// default) engines play recorded loops (<c>assets/sfx/engine</c>, six steps from idle to high revs) and
+/// knocks and clicks are recorded sounds (Kenney, <c>assets/sfx</c>); otherwise everything is synthesised
+/// (<see cref="Synth"/>), which is also the fallback if the files are missing.
 /// Uses two buses ("Music" and "Sfx") so music can be muted on its own.
 /// </summary>
 public partial class GameAudio : Node
@@ -27,6 +30,22 @@ public partial class GameAudio : Node
 
     public static GameAudio? Instance { get; private set; }
 
+    /// <summary>Recorded engines, knocks and clicks (settings → Lyd); false = the synthesised ones.</summary>
+    public static bool Recorded { get; set; } = true;
+
+    // Recorded knocks and clicks, a few variants of each (empty if the files are missing).
+    private AudioStream[] _punchHeavy = [], _punchMedium = [], _plateHeavy = [], _plateMedium = [], _plateLight = [];
+    private AudioStream[] _softMedium = [], _softHeavy = [], _clicks = [];
+
+    private AudioStream Pick(AudioStream[] variants) => variants[_rng.Next(variants.Length)];
+
+    private static AudioStream[] LoadVariants(string folder, string name, int count, int first = 0) =>
+        Enumerable.Range(first, count)
+            .Select(i => $"res://assets/sfx/{folder}/{name}_{i:000}.ogg")
+            .Where(path => ResourceLoader.Exists(path))
+            .Select(path => GD.Load<AudioStream>(path))
+            .ToArray();
+
     public bool MusicMuted => _musicMuted;
 
     public override void _Ready()
@@ -34,6 +53,8 @@ public partial class GameAudio : Node
         Instance = this;
         EnsureBus(MusicBus);
         EnsureBus(SfxBus);
+        // Eight engines and a pile-up at once used to clip: a limiter on the master keeps the peaks clean.
+        if (AudioServer.GetBusEffectCount(0) == 0) AudioServer.AddBusEffect(0, new AudioEffectHardLimiter { CeilingDb = -0.8f, PreGainDb = 0f, Release = 0.12f });
 
         _bonk = Synth.ToWav(Synth.Bonk());
         _boing = Synth.ToWav(Synth.Boing());
@@ -55,6 +76,16 @@ public partial class GameAudio : Node
         _zap = Synth.ToWav(Synth.Zap());
         _magnet = Synth.ToWav(Synth.Magnet());
         _carHorns = Enumerable.Range(0, Synth.CarHornCount).Select(i => Synth.ToWav(Synth.CarHorn(i))).ToArray();
+
+        _punchHeavy = LoadVariants("impact", "impactPunch_heavy", 5);
+        _punchMedium = LoadVariants("impact", "impactPunch_medium", 5);
+        _plateHeavy = LoadVariants("impact", "impactPlate_heavy", 5);
+        _plateMedium = LoadVariants("impact", "impactPlate_medium", 5);
+        _plateLight = LoadVariants("impact", "impactPlate_light", 5);
+        _softMedium = LoadVariants("impact", "impactSoft_medium", 5);
+        _softHeavy = LoadVariants("impact", "impactSoft_heavy", 5);
+        _clicks = LoadVariants("ui", "click", 5, first: 1);
+        EngineLoops.Load();
 
         _music = new AudioStreamPlayer { Stream = LoadTheme() ?? Synth.ToWav(Synth.Music(), loop: true), Bus = MusicBus, VolumeDb = _musicVolume };
         AddChild(_music);
@@ -128,7 +159,11 @@ public partial class GameAudio : Node
         _music.VolumeDb = _musicVolume;
     }
 
-    public void Click() => Play2D(_click, -6f, 1f + (_rng.NextSingle() - 0.5f) * 0.1f);
+    public void Click()
+    {
+        if (Recorded && _clicks.Length > 0) Play2D(Pick(_clicks), -4f, 1f + (_rng.NextSingle() - 0.5f) * 0.08f);
+        else Play2D(_click, -6f, 1f + (_rng.NextSingle() - 0.5f) * 0.1f);
+    }
     public void CountdownBeep() => Play2D(_beep, -4f);
     public void Go() => Play2D(_go, -2f);
     public void Lap() => Play2D(_ding, -4f);
@@ -137,6 +172,12 @@ public partial class GameAudio : Node
 
     public void Impact(Vector3 position, float strength, CrashCade.Sim.HitKind kind)
     {
+        if (Recorded && _punchHeavy.Length > 0 && _plateMedium.Length > 0 && _softMedium.Length > 0)
+        {
+            RecordedImpact(position, strength, kind);
+            return;
+        }
+
         float pitch = 0.9f + _rng.NextSingle() * 0.25f;
         float volume = Mathf.Lerp(-10f, 0f, Mathf.Clamp(strength / 15f, 0f, 1f));
         switch (kind)
@@ -156,6 +197,39 @@ public partial class GameAudio : Node
                 break;
             default:
                 PlayAt(strength > 9f ? _crash : _rng.NextSingle() < 0.5f ? _bonk : _boing, position, volume, pitch);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Knocks from recordings: a body thump and a plastic clatter layered (toy cars), a little higher pitched than
+    /// real life, with the cartoon boing kept for spins.
+    /// </summary>
+    private void RecordedImpact(Vector3 position, float strength, CrashCade.Sim.HitKind kind)
+    {
+        float pitch = 1.05f + _rng.NextSingle() * 0.2f;
+        float volume = Mathf.Lerp(-10f, 0f, Mathf.Clamp(strength / 15f, 0f, 1f));
+        switch (kind)
+        {
+            case CrashCade.Sim.HitKind.Spin:
+            case CrashCade.Sim.HitKind.Pit:
+                PlayAt(Pick(_softHeavy.Length > 0 ? _softHeavy : _softMedium), position, -2f, pitch);
+                PlayAt(_boing, position, -5f, 0.8f + _rng.NextSingle() * 0.2f);
+                PlayAt(_whoosh, position, -6f, 1.3f);
+                break;
+            case CrashCade.Sim.HitKind.HeadOn:
+            case CrashCade.Sim.HitKind.WallSlam:
+                PlayAt(Pick(_punchHeavy), position, 0f, pitch * 0.95f);
+                PlayAt(Pick(_plateHeavy.Length > 0 ? _plateHeavy : _plateMedium), position, -3f, pitch);
+                break;
+            case CrashCade.Sim.HitKind.Bump:
+            case CrashCade.Sim.HitKind.RearPush:
+                PlayAt(Pick(_softMedium), position, -3f, pitch);
+                PlayAt(Pick(_plateLight.Length > 0 ? _plateLight : _plateMedium), position, -8f, pitch);
+                break;
+            default:
+                PlayAt(Pick(strength > 9f ? _punchHeavy : _punchMedium.Length > 0 ? _punchMedium : _softMedium), position, volume, pitch);
+                PlayAt(Pick(_plateMedium), position, volume - 4f, pitch);
                 break;
         }
     }
@@ -284,10 +358,57 @@ public partial class GameAudio : Node
         AudioServer.SetBusSend(index, "Master");
     }
 
-    /// <summary>A car's engine (synthesised live, pitch follows speed) and its tyre squeal.</summary>
+    /// <summary>
+    /// The recorded engine: six loops from idle to high revs (16-bit PCM, so the import keeps them uncompressed),
+    /// with the pitch of each (its fundamental, measured) so neighbouring loops can be played in tune and blended.
+    /// </summary>
+    private static class EngineLoops
+    {
+        /// <summary>The loops as samples, or null if they could not be read (then the engine is synthesised).</summary>
+        public static float[][]? Samples { get; private set; }
+
+        /// <summary>Their sample rate.</summary>
+        public static int Rate { get; private set; } = 44100;
+
+        /// <summary>The fundamental of each loop in Hz (measured by autocorrelation).</summary>
+        public static readonly float[] Pitch = [43.4f, 58.3f, 66.1f, 68.9f, 71.7f, 75.1f];
+
+        public static void Load()
+        {
+            var loops = new float[Pitch.Length][];
+            for (int i = 0; i < loops.Length; i++)
+            {
+                string path = $"res://assets/sfx/engine/engine_{i}.wav";
+                if (!ResourceLoader.Exists(path) || GD.Load<AudioStreamWav>(path) is not { Format: AudioStreamWav.FormatEnum.Format16Bits } wav)
+                {
+                    GD.PushWarning($"Engine loop {path} missing or compressed: using the synthesised engine.");
+                    return;
+                }
+
+                byte[] data = wav.Data;
+                int channels = wav.Stereo ? 2 : 1;
+                int frames = data.Length / (2 * channels);
+                var samples = new float[frames];
+                for (int f = 0; f < frames; f++) samples[f] = BitConverter.ToInt16(data, f * 2 * channels) / 32768f;
+                loops[i] = samples;
+                Rate = wav.MixRate;
+            }
+
+            Samples = loops;
+        }
+    }
+
+    /// <summary>A car's engine (recorded loops or synthesised live; pitch follows speed) and its tyre squeal.</summary>
     private sealed class CarSound : IDisposable
     {
-        private const int MixRate = 22050;
+        private const int MixRate = 32000;
+
+        // Where each recorded loop is playing (in its own samples).
+        private readonly float[] _loopAt = new float[6];
+
+        // Each car a touch higher or lower than the others, so a field of engines doesn't blur into one.
+        private readonly float _detune;
+        private float _buzzPhase, _buzzLow;
 
         private readonly CarVisual _car;
         private readonly AudioStreamPlayer3D _engine;
@@ -307,6 +428,7 @@ public partial class GameAudio : Node
         public CarSound(CarVisual car, bool local, AudioStream skid, string bus)
         {
             _car = car;
+            _detune = local ? 1f : 0.93f + (float)_rng.NextDouble() * 0.14f;
             var model = local ? AudioStreamPlayer3D.AttenuationModelEnum.Disabled : AudioStreamPlayer3D.AttenuationModelEnum.InverseDistance;
             _engine = new AudioStreamPlayer3D
             {
@@ -367,9 +489,49 @@ public partial class GameAudio : Node
             float roll = Mathf.Clamp(_car.Speed / 25f, 0f, 1.2f);
             // Deck planks pass under the wheels about every 1.3 m.
             float clickEvery = _car.Speed > 1f ? MixRate * 1.3f / _car.Speed : float.MaxValue;
+            // The recorded engine: how far up the revs (0 idle … 1 flat out) picks the two loops to blend, and both
+            // are played at the pitch that rev level should have, so the blend never goes out of tune.
+            float[][]? loops = Recorded ? EngineLoops.Samples : null;
+            int lower = 0;
+            float blend = 0f;
+            float rateLower = 1f, rateUpper = 1f;
+            float gain = 0f;
+            if (loops != null)
+            {
+                float revs = Mathf.Clamp((_frequency / _car.EnginePitch - 55f) / 140f, 0f, 1f);
+                float step = revs * (loops.Length - 1);
+                lower = Math.Min((int)step, loops.Length - 2);
+                blend = step - lower;
+                float natural = Mathf.Lerp(EngineLoops.Pitch[lower], EngineLoops.Pitch[lower + 1], blend);
+                // A little higher than the real car (these are toys), rising further with speed, and per class.
+                // The loops are recorded low (43–75 Hz), which on their own is a rumble: play them at the pitch the
+                // synthesised engine has (≈55 Hz idle to 170+ Hz flat out, class and boost included), so the note
+                // climbs clearly with speed. Blending by rev level keeps the loop's character right for that pitch.
+                float pitch = MathF.Max(_frequency, natural) * _detune;
+                float toSource = (float)EngineLoops.Rate / MixRate;
+                rateLower = pitch / EngineLoops.Pitch[lower] * toSource;
+                rateUpper = pitch / EngineLoops.Pitch[lower + 1] * toSource;
+                gain = (0.38f + speedFactor * 0.25f) * (_car.Revving ? 1.2f : 1f);
+            }
+
             var buffer = new Vector2[frames];
             for (int i = 0; i < frames; i++)
             {
+                if (loops != null)
+                {
+                    float a = SampleLoop(loops[lower], ref _loopAt[lower], rateLower);
+                    float b = SampleLoop(loops[lower + 1], ref _loopAt[lower + 1], rateUpper);
+                    float engine = (a * (1f - blend) + b * blend) * gain;
+                    // A thin layer of the synth's buzz on top for bite (the recordings are dull up high).
+                    _buzzPhase += _frequency * _detune * 2f / MixRate;
+                    if (_buzzPhase > 1000f) _buzzPhase -= 1000f;
+                    float buzzSaw = 2f * (_buzzPhase - MathF.Floor(_buzzPhase)) - 1f;
+                    _buzzLow += (buzzSaw - _buzzLow) * (0.25f + speedFactor * 0.25f);
+                    engine += _buzzLow * (0.05f + speedFactor * 0.07f);
+                    buffer[i] = Surface(engine, surface, roll, clickEvery);
+                    continue;
+                }
+
                 _phase += _frequency / MixRate;
                 _phase2 += _frequency * 0.5f / MixRate;
                 if (_phase > 1000f) _phase -= 1000f;
@@ -379,8 +541,28 @@ public partial class GameAudio : Node
                 float buzz = 2f * (_phase * 2.01f - MathF.Floor(_phase * 2.01f)) - 1f;
                 float raw = saw * 0.45f + sub * 0.3f + buzz * 0.12f + (_rng.NextSingle() - 0.5f) * 0.06f;
                 _lowPass += (raw - _lowPass) * cutoff;
-                float v = _lowPass * amplitude;
+                buffer[i] = Surface(_lowPass * amplitude, surface, roll, clickEvery);
+            }
 
+            playback.PushBuffer(buffer);
+        }
+
+        /// <summary>The next sample of a loop played at <paramref name="rate"/> source samples per output sample (linear interpolation, wrapping round).</summary>
+        private static float SampleLoop(float[] loop, ref float at, float rate)
+        {
+            int n = loop.Length;
+            int i = (int)at;
+            float f = at - i;
+            float v = loop[i % n] * (1f - f) + loop[(i + 1) % n] * f;
+            at += rate;
+            if (at >= n) at -= n;
+            return v;
+        }
+
+        /// <summary>Adds the tyres on what they roll on (and the tunnel's echo) to the engine sample.</summary>
+        private Vector2 Surface(float v, RoadSound surface, float roll, float clickEvery)
+        {
+            {
                 // The tyres on what they roll on.
                 float white = _rng.NextSingle() * 2f - 1f;
                 switch (surface)
@@ -425,10 +607,8 @@ public partial class GameAudio : Node
                     v = v * 1.15f + echoed * 0.55f;
                 }
 
-                buffer[i] = new Vector2(v, v);
+                return new Vector2(v, v);
             }
-
-            playback.PushBuffer(buffer);
         }
 
         public void Dispose()

@@ -19,6 +19,9 @@ public sealed class ClientSettings
     public float SfxVolume { get; set; } = 1f;
     public bool MusicOn { get; set; } = true;
 
+    /// <summary>Recorded engines, knocks and clicks (true) or the synthesised ones.</summary>
+    public bool RecordedSounds { get; set; } = true;
+
     public bool Fullscreen { get; set; }
     public string Resolution { get; set; } = "1600x900";
     public bool VSync { get; set; } = true;

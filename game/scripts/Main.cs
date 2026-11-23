@@ -952,6 +952,7 @@ public partial class Main : Node3D
     private void ApplySettings()
     {
         _audio.ApplyVolumes(_settings.MasterVolume, _settings.MusicVolume, _settings.SfxVolume, _settings.MusicOn);
+        GameAudio.Recorded = _settings.RecordedSounds && !HasArg("--synth-sounds");
         _fps.Visible = _settings.ShowFps;
         FollowCamera.ShakeEnabled = _settings.CameraShake;
         ApplyGraphics();

@@ -122,7 +122,12 @@ Norwegian (the key) with English translations in `game/scripts/Loc.cs`; the lang
   from `IRaceSession.World`), `CarVisual` (car with a face, squash/stretch, impact
   detection from velocity changes), `Effects` (comic shouts, sparks, confetti, `SkidMarks`, `SpeedLines`),
   `Showcase` (menu/lobby cars on the podium).
-- Audio: `Synth` generates every sound effect in code; the music is the user's own theme song
+- Audio: recorded CC0 sounds in `game/assets/sfx` (sources in `CREDITS.md`): six engine loops played inside each
+  car's `AudioStreamGenerator` (two neighbouring loops blended and pitched to the rev level, `EngineLoops`; the
+  `.wav.import` files keep them uncompressed 16-bit, which the code needs), Kenney knocks and menu clicks
+  (`GameAudio.RecordedImpact`). Settings → Lyd → "Motor og smell" (`ClientSettings.RecordedSounds`,
+  `--synth-sounds`) switches back to the synthesised ones, which are also the fallback. A hard limiter on the
+  master bus stops pile-ups clipping. Otherwise `Synth` generates the sound effects in code; the music is the user's own theme song
   (`game/assets/music/ka-brudvik-crashcade-theme.mp3`, "CrashCade Theme" by Kjell Arne Brudvik), with the old
   synth loop as fallback. `GameAudio` plays them (buses Music/Sfx, live engine synth per car). `--dump-audio DIR` writes them all to WAV.
 - Logo and icon: `game/assets/logo` (menu logo, start-up `LogoIntro`, boot splash, window/exe icon). `--no-intro` skips the intro.
