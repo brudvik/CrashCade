@@ -20,6 +20,8 @@
   <img alt="Status" src="https://img.shields.io/badge/status-playtesting-yellow">
 </p>
 
+<p align="center"><a href="https://www.brudvik.org/prosjekter/crashcade">Project page on brudvik.org</a></p>
+
 ---
 
 <p align="center">
